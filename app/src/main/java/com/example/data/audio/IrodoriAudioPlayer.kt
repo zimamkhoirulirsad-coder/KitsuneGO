@@ -74,8 +74,15 @@ class IrodoriAudioPlayer(
 
     fun isTrackCached(trackKey: String): Boolean {
         val safeName = sanitizeKey(trackKey)
-        val file = File(cacheDir, "$safeName.mp3")
-        return file.exists() && file.length() > 0L
+        return resolveCachedFile(safeName) != null
+    }
+
+    private fun resolveCachedFile(safeName: String): File? {
+        val opus = File(cacheDir, "$safeName.opus")
+        if (opus.exists() && opus.length() > 0L) return opus
+        val mp3 = File(cacheDir, "$safeName.mp3")
+        if (mp3.exists() && mp3.length() > 0L) return mp3
+        return null
     }
 
     fun getCacheSizeBytes(): Long {
@@ -99,16 +106,25 @@ class IrodoriAudioPlayer(
 
     private fun resolveOrDownloadTrack(trackKey: String, baseUrl: String): File? {
         val safeName = sanitizeKey(trackKey)
-        val target = File(cacheDir, "$safeName.mp3")
-        if (target.exists() && target.length() > 0L) return target
+        resolveCachedFile(safeName)?.let { return it }
         if (!baseUrl.startsWith("https://")) return null
 
-        val temp = File(cacheDir, "$safeName.tmp")
+        for (ext in listOf("opus", "mp3")) {
+            val downloaded = downloadTrackWithExt(safeName, ext, baseUrl)
+            if (downloaded != null) return downloaded
+        }
+        return null
+    }
+
+    private fun downloadTrackWithExt(safeName: String, ext: String, baseUrl: String): File? {
+        val target = File(cacheDir, "$safeName.$ext")
+        val temp = File(cacheDir, "$safeName.$ext.tmp")
         return try {
-            val url = URL("$baseUrl/$safeName.mp3")
+            val url = URL("$baseUrl/$safeName.$ext")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
                 readTimeout = 12000
+                instanceFollowRedirects = true
                 requestMethod = "GET"
             }
             if (conn.responseCode in 200..299) {
@@ -128,7 +144,7 @@ class IrodoriAudioPlayer(
                 null
             }
         } catch (e: Exception) {
-            Log.w(HYBRID_AUDIO_TAG, "Native track download skipped for $safeName: ${e.message}")
+            Log.w(HYBRID_AUDIO_TAG, "Native track download skipped for $safeName.$ext: ${e.message}")
             temp.delete()
             null
         }
@@ -165,7 +181,12 @@ class IrodoriAudioPlayer(
     }
 
     private fun sanitizeKey(raw: String): String =
-        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        raw.trim()
+            .removeSuffix(".opus")
+            .removeSuffix(".mp3")
+            .replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
 
     private fun stopMediaPlayer() {
         try {
