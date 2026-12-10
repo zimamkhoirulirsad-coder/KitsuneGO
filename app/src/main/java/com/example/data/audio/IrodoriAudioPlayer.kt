@@ -104,13 +104,26 @@ class IrodoriAudioPlayer(
         }
     }
 
+    private fun resolveBaseUrlForTrack(safeName: String, configuredBaseUrl: String): String {
+        if (!configuredBaseUrl.contains("github.com/zimamkhoirulirsad-coder/KitsuneGO/releases/download")) {
+            return configuredBaseUrl
+        }
+        val tag = when {
+            safeName.startsWith("Y_") -> "irodori-a1-v1"
+            safeName.startsWith("Z_") -> "irodori-a2-v1"
+            else -> "irodori-starter-v1"
+        }
+        return "https://github.com/zimamkhoirulirsad-coder/KitsuneGO/releases/download/$tag"
+    }
+
     private fun resolveOrDownloadTrack(trackKey: String, baseUrl: String): File? {
         val safeName = sanitizeKey(trackKey)
         resolveCachedFile(safeName)?.let { return it }
-        if (!baseUrl.startsWith("https://")) return null
+        val effectiveBaseUrl = resolveBaseUrlForTrack(safeName, baseUrl)
+        if (!effectiveBaseUrl.startsWith("https://")) return null
 
         for (ext in listOf("opus", "mp3")) {
-            val downloaded = downloadTrackWithExt(safeName, ext, baseUrl)
+            val downloaded = downloadTrackWithExt(safeName, ext, effectiveBaseUrl)
             if (downloaded != null) return downloaded
         }
         return null
