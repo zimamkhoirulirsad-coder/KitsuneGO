@@ -6,7 +6,7 @@ package com.example.data.anki
  */
 object AnkiDeckCatalog {
 
-    val builtInDecks: List<FlashcardDeck> = listOf(
+    val builtInDecks: List<FlashcardDeck> = IrodoriPdfDecks.decks + listOf(
         FlashcardDeck(
             id = "deck_kanji_n5",
             title = "Kanji JLPT N5 Dasar",
@@ -359,7 +359,8 @@ object AnkiDeckCatalog {
     )
 
     val builtInCards: List<FlashcardItem> by lazy {
-        kanjiN5Cards +
+        IrodoriPdfDecks.allCards +
+            kanjiN5Cards +
             kotobaN5Cards +
             kanjiN4Cards +
             kotobaN4Cards +

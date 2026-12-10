@@ -181,7 +181,7 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FeatureBadge(Icons.Filled.Style, "SRS ala Anki", ToriiOrangeSoft, ToriiOrangeDark)
-                    FeatureBadge(Icons.Filled.MenuBook, "350+ Kartu N5–N4", SoraBlueSoft, SoraBlue)
+                    FeatureBadge(Icons.Filled.MenuBook, "1.190+ Kartu", SoraBlueSoft, SoraBlue)
                     FeatureBadge(Icons.Filled.AutoAwesome, "Deck & Kartu Custom", MatchaGreenSoft, MatchaGreen)
                 }
 

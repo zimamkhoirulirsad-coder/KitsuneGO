@@ -1,6 +1,7 @@
 package com.example.data.anki
 
 enum class DeckCategory(val labelId: String) {
+    IRODORI("Irodori 入門"),
     KANA("Kana"),
     KOTOBA("Kotoba"),
     KANJI("Kanji"),
