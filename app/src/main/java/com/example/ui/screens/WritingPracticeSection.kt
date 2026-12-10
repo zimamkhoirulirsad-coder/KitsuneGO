@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -158,9 +159,10 @@ fun WritingPracticeSection(
 
     val kanjiItems = remember {
         IrodoriCatalog.kanjiCards.map { card ->
+            val label = if (card.lessonId == "L00") "Kanji Bab 0" else "Kanji ${card.levelId}"
             WritingCharItem(
                 id = card.id,
-                scriptLabel = "Kanji Bab 0",
+                scriptLabel = label,
                 character = card.character,
                 reading = "${card.kunyomi} / ${card.onyomi}",
                 meaningId = card.meaningId,
@@ -190,7 +192,7 @@ fun WritingPracticeSection(
 
     Column(
         modifier = modifier
-            .widthIn(max = 600.dp)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(16.dp),
@@ -198,10 +200,12 @@ fun WritingPracticeSection(
     ) {
         // Script category selector
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("Hiragana", "Katakana", "Kanji Bab 0").forEachIndexed { idx, title ->
+            listOf("Hiragana", "Katakana", "Kanji Irodori").forEachIndexed { idx, title ->
                 FilterChip(
                     selected = selectedCategory == idx,
                     onClick = {

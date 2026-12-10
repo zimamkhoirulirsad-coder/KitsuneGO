@@ -20,6 +20,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -91,6 +93,7 @@ import com.example.ui.theme.SoraBlueDark
 import com.example.ui.theme.SoraBlueSoft
 import com.example.ui.theme.ToriiOrange
 import com.example.ui.theme.ToriiOrangeDark
+import com.example.ui.theme.computeResponsiveMetrics
 import com.example.ui.viewmodel.ActiveQuizState
 
 @Composable
@@ -127,22 +130,29 @@ fun QuizSessionScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
-            .navigationBarsPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .navigationBarsPadding()
+            .imePadding(),
+        contentAlignment = Alignment.TopCenter
     ) {
-        // Quiz Top Bar
-        Row(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Quiz Top Bar
+            Row(
+                modifier = Modifier
+                    .widthIn(max = metrics.contentMaxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
             IconButton(
                 onClick = onClose,
                 modifier = Modifier.testTag("quiz_close_button")
@@ -184,7 +194,7 @@ fun QuizSessionScreen(
                     (slideOutHorizontally { -it / 4 } + fadeOut())
             },
             modifier = Modifier
-                .widthIn(max = 600.dp)
+                .widthIn(max = metrics.contentMaxWidth)
                 .weight(1f),
             label = "quiz_question_transition"
         ) { _ ->
@@ -192,7 +202,7 @@ fun QuizSessionScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (quizState.comboCount >= 2) {
@@ -284,9 +294,9 @@ fun QuizSessionScreen(
             }
             Box(
                 modifier = Modifier
-                    .widthIn(max = 600.dp)
+                    .widthIn(max = metrics.contentMaxWidth)
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 14.dp)
             ) {
                 Tactile3DButton(
                     text = "Periksa Jawaban",
@@ -299,6 +309,7 @@ fun QuizSessionScreen(
                 )
             }
         }
+    }
     }
 }
 

@@ -18,6 +18,17 @@ enum class UnitAccent {
     KOBAN
 }
 
+enum class IrodoriLevel(
+    val id: String,
+    val shortLabel: String,
+    val fullLabel: String,
+    val jpLabel: String
+) {
+    STARTER("STARTER", "Starter", "Irodori 入門 (Starter)", "入門"),
+    A1("A1", "A1", "Irodori 初級1 (A1)", "初級1"),
+    A2("A2", "A2", "Irodori 初級2 (A2)", "初級2")
+}
+
 data class IrodoriLesson(
     val id: String,
     val numberLabel: String,
@@ -27,7 +38,8 @@ data class IrodoriLesson(
     val subtitleId: String,
     val levelTag: String,
     val status: LessonStatus,
-    val units: List<IrodoriUnit>
+    val units: List<IrodoriUnit>,
+    val levelId: String = "STARTER"
 )
 
 enum class StudyLayoutType {
@@ -109,7 +121,8 @@ data class KotobaCard(
     val indonesian: String,
     val categoryId: String,
     val exampleJp: String,
-    val exampleId: String
+    val exampleId: String,
+    val levelId: String = "STARTER"
 )
 
 data class KanjiCard(
@@ -123,7 +136,8 @@ data class KanjiCard(
     val mnemonicId: String,
     val sampleWordJp: String,
     val sampleWordFurigana: String,
-    val sampleWordId: String
+    val sampleWordId: String,
+    val levelId: String = "STARTER"
 )
 
 data class KaiwaScenario(
@@ -138,7 +152,8 @@ data class KaiwaScenario(
     val openingFurigana: String,
     val openingRomaji: String,
     val openingIndonesian: String,
-    val quickReplies: List<QuickReplyChip>
+    val quickReplies: List<QuickReplyChip>,
+    val levelId: String = "STARTER"
 )
 
 data class QuickReplyChip(

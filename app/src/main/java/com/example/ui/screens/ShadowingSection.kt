@@ -93,7 +93,7 @@ fun ShadowingSection(
     }
 
     val dialogueUnits = remember {
-        IrodoriCatalog.bab0Units.filter { !it.isBossReview && it.phrases.isNotEmpty() }
+        IrodoriCatalog.getAllUnits().filter { !it.isBossReview && it.phrases.isNotEmpty() }
     }
 
     var selectedTrackIndex by remember { mutableIntStateOf(0) }
@@ -157,7 +157,7 @@ fun ShadowingSection(
 
     Column(
         modifier = modifier
-            .widthIn(max = 600.dp)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(16.dp),
@@ -165,7 +165,7 @@ fun ShadowingSection(
     ) {
         // Track selector chips
         Text(
-            text = "Pilih Track Audio Irodori Bab 0:",
+            text = "Pilih Track Audio Irodori (Starter, A1, A2):",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

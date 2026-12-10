@@ -59,6 +59,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -85,9 +88,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.curriculum.IrodoriCatalog
 import com.example.data.curriculum.IrodoriLesson
+import com.example.data.curriculum.IrodoriLevel
 import com.example.data.curriculum.IrodoriUnit
 import com.example.data.curriculum.KotobaCard
 import com.example.data.curriculum.LessonStatus
@@ -114,6 +119,7 @@ import com.example.ui.theme.SoraBlueSoft
 import com.example.ui.theme.ToriiOrange
 import com.example.ui.theme.ToriiOrangeDark
 import com.example.ui.theme.ToriiOrangeSoft
+import com.example.ui.theme.computeResponsiveMetrics
 import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,6 +144,8 @@ fun LearningPathScreen(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dailyKotoba = remember { getKotobaOfTheDay() }
     var showKotobaSheet by remember { mutableStateOf(false) }
+    var selectedLevel by remember { mutableStateOf(IrodoriLevel.STARTER) }
+    val catalogVersion by IrodoriCatalog.catalogVersion.collectAsStateWithLifecycle()
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) {
@@ -145,15 +153,22 @@ fun LearningPathScreen(
         }
     }
 
-    val bab0 = IrodoriCatalog.lessons.first()
-    val upcomingLessons = IrodoriCatalog.lessons.drop(1)
+    val levelLessons = remember(selectedLevel, catalogVersion) {
+        IrodoriCatalog.lessonsForLevel(selectedLevel)
+    }
+    val featuredLesson = levelLessons.firstOrNull { lesson ->
+        lesson.units.any { unitProgress[it.id]?.completed != true }
+    } ?: levelLessons.first()
+    val otherLessons = remember(levelLessons, featuredLesson.id) {
+        levelLessons.filter { it.id != featuredLesson.id }
+    }
 
-    // Determine next active unit index in Bab 0
-    val nextActiveIndex = bab0.units.indexOfFirst { unit ->
+    // Determine next active unit index in featured lesson
+    val nextActiveIndex = featuredLesson.units.indexOfFirst { unit ->
         unitProgress[unit.id]?.completed != true
-    }.let { if (it == -1) bab0.units.lastIndex else it }
+    }.let { if (it == -1) (featuredLesson.units.lastIndex).coerceAtLeast(0) else it }
 
-    val completedCount = bab0.units.count { unitProgress[it.id]?.completed == true }
+    val completedCount = featuredLesson.units.count { unitProgress[it.id]?.completed == true }
 
     Column(
         modifier = modifier
@@ -172,24 +187,27 @@ fun LearningPathScreen(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.TopCenter
         ) {
-            val isWideScreen = maxWidth >= 580.dp
-            val contentMaxWidth = if (isWideScreen) 780.dp else 600.dp
-            val pathAmplitudeDp = (maxWidth.value * 0.14f).coerceIn(28f, 68f)
+            val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+            val pathAmplitudeDp = (maxWidth.value * 0.14f).coerceIn(24f, 68f)
+            val lessonRows = remember(otherLessons, metrics.gridColumns) {
+                val cols = if (metrics.gridColumns >= 2) 2 else 1
+                otherLessons.chunked(cols)
+            }
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier
-                    .widthIn(max = contentMaxWidth)
+                    .widthIn(max = metrics.contentMaxWidth)
                     .fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = metrics.horizontalPadding,
+                    end = metrics.horizontalPadding,
                     top = 12.dp,
                     bottom = LiquidGlassBarContentClearance + navBarBottom + 12.dp
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Compact Daily Goal + 2-Pill Quick Dock (keeps Bab 0 & Skill Path front-and-center)
+                // Compact Daily Goal + 2-Pill Quick Dock
                 item(key = "compact_top_dock") {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         DailyGoalCompactStrip(profile = profile)
@@ -203,19 +221,46 @@ fun LearningPathScreen(
                     }
                 }
 
-                // Bab 0 Hero Header Banner with Classroom Illustration & Interactive Textbook Button
-                item(key = "bab0_header") {
+                // Level Switcher: Starter / A1 / A2
+                item(key = "level_switcher") {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        IrodoriLevel.entries.forEachIndexed { index, level ->
+                            SegmentedButton(
+                                selected = selectedLevel == level,
+                                onClick = { selectedLevel = level },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = IrodoriLevel.entries.size
+                                ),
+                                label = {
+                                    Text(
+                                        text = "${level.jpLabel} (${level.shortLabel})",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Featured Lesson Hero Banner
+                item(key = "featured_header_${featuredLesson.id}") {
                     LessonHeroBanner(
-                        lesson = bab0,
+                        lesson = featuredLesson,
                         completedUnits = completedCount,
-                        totalUnits = bab0.units.size,
-                        onOpenTextbook = { onOpenLessonStudy(bab0.units.first().id) }
+                        totalUnits = featuredLesson.units.size,
+                        onOpenTextbook = {
+                            featuredLesson.units.firstOrNull()?.let { onOpenLessonStudy(it.id) }
+                        }
                     )
                 }
 
                 // Winding Duolingo-style Skill Nodes with responsive path amplitude
                 itemsIndexed(
-                    items = bab0.units,
+                    items = featuredLesson.units,
                     key = { _, unit -> unit.id }
                 ) { index, unit ->
                     val progress = unitProgress[unit.id]
@@ -229,15 +274,15 @@ fun LearningPathScreen(
                             .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (index == 2) {
+                        if (index == 2 || (featuredLesson.units.size <= 2 && index == 0)) {
                             Image(
                                 painter = painterResource(id = R.drawable.img_kitsune_sensei_1796776861607),
                                 contentDescription = "Kitsune Sensei menyemangati",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .align(Alignment.CenterEnd)
-                                    .padding(end = 12.dp)
-                                    .size(84.dp)
+                                    .padding(end = if (maxWidth < 360.dp) 4.dp else 12.dp)
+                                    .size(if (maxWidth < 360.dp) 64.dp else 84.dp)
                                     .clip(CircleShape)
                                     .border(3.dp, ToriiOrange.copy(alpha = 0.45f), CircleShape)
                             )
@@ -254,26 +299,51 @@ fun LearningPathScreen(
                     }
                 }
 
-                // Roadmap Section for Future Incremental Irodori Lessons
+                // All Lessons in Selected Level
                 item(key = "roadmap_header") {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "Peta Materi Berikutnya (Irodori 入門)",
+                        text = "Daftar Bab ${selectedLevel.fullLabel}",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Bab baru akan otomatis terbuka saat materi berikutnya tersedia.",
+                        text = "Ketuk bab mana saja untuk membuka materi dialog, audio, dan kuis.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 itemsIndexed(
-                    items = upcomingLessons,
-                    key = { _, lesson -> lesson.id }
-                ) { _, lesson ->
-                    UpcomingLessonCard(lesson = lesson)
+                    items = lessonRows,
+                    key = { idx, row -> "row_${selectedLevel.id}_${row.first().id}_$idx" }
+                ) { _, row ->
+                    if (row.size == 1) {
+                        CatalogLessonCard(
+                            lesson = row[0],
+                            unitProgress = unitProgress,
+                            onOpenLesson = { lesson ->
+                                lesson.units.firstOrNull()?.let { onOpenLessonStudy(it.id) }
+                            }
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            row.forEach { lesson ->
+                                Box(modifier = Modifier.weight(1f)) {
+                                    CatalogLessonCard(
+                                        lesson = lesson,
+                                        unitProgress = unitProgress,
+                                        onOpenLesson = { target ->
+                                            target.units.firstOrNull()?.let { onOpenLessonStudy(it.id) }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 item(key = "bottom_spacer") {
@@ -954,9 +1024,22 @@ private fun SkillPathNode(
 }
 
 @Composable
-private fun UpcomingLessonCard(lesson: IrodoriLesson) {
+private fun CatalogLessonCard(
+    lesson: IrodoriLesson,
+    unitProgress: Map<String, UnitProgress>,
+    onOpenLesson: (IrodoriLesson) -> Unit
+) {
+    val isReady = lesson.status == LessonStatus.READY && lesson.units.isNotEmpty()
+    val completedUnits = lesson.units.count { unitProgress[it.id]?.completed == true }
+    val allDone = isReady && completedUnits == lesson.units.size
+
     TactileCard(
-        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        containerColor = if (isReady) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        onClick = if (isReady) { { onOpenLesson(lesson) } } else null
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -964,36 +1047,58 @@ private fun UpcomingLessonCard(lesson: IrodoriLesson) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(46.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    .background(
+                        when {
+                            allDone -> MatchaGreenSoft
+                            isReady -> ToriiOrangeSoft
+                            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Lock,
-                    contentDescription = "Belum tersedia",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    imageVector = when {
+                        allDone -> Icons.Filled.CheckCircle
+                        isReady -> Icons.Filled.PlayArrow
+                        else -> Icons.Filled.Lock
+                    },
+                    contentDescription = lesson.titleId,
+                    tint = when {
+                        allDone -> MatchaGreenDark
+                        isReady -> ToriiOrangeDark
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "${lesson.numberLabel}: ${lesson.titleJp}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                Text(
+                    text = "${lesson.numberLabel}: ${lesson.titleJp}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 Text(
                     text = lesson.titleId,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    text = if (lesson.status == LessonStatus.COMING_SOON) lesson.subtitleId else "",
+                    text = if (isReady) {
+                        "$completedUnits/${lesson.units.size} unit • ${lesson.subtitleId}"
+                    } else {
+                        lesson.subtitleId
+                    },
                     style = MaterialTheme.typography.bodySmall,
-                    color = ToriiOrange
+                    color = if (allDone) MatchaGreenDark else ToriiOrange,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

@@ -278,7 +278,7 @@ fun LiquidGlassFloatingBottomBar(
 
         Box(
             modifier = Modifier
-                .widthIn(max = 460.dp)
+                .widthIn(max = 540.dp)
                 .fillMaxWidth()
                 .height(capsuleHeight)
                 .shadow(

@@ -5,8 +5,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +31,8 @@ import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SlowMotionVideo
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +43,10 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.curriculum.IrodoriLevel
+import com.example.ui.theme.computeResponsiveMetrics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,79 +102,125 @@ fun FlashcardScreen(
     modifier: Modifier = Modifier
 ) {
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Kotoba, 1 = Kanji, 2 = Kilat, 3 = Tulis
+    var selectedLevel by remember { mutableStateOf<IrodoriLevel?>(null) }
     var kotobaIndex by remember { mutableIntStateOf(0) }
     var kanjiIndex by remember { mutableIntStateOf(0) }
     var isFlipped by remember { mutableStateOf(false) }
 
-    val kotobaList = IrodoriCatalog.kotobaCards
-    val kanjiList = IrodoriCatalog.kanjiCards
+    val catalogVersion by IrodoriCatalog.catalogVersion.collectAsStateWithLifecycle()
+    val kotobaList = remember(selectedLevel, catalogVersion) {
+        IrodoriCatalog.kotobaForLevel(selectedLevel).ifEmpty { IrodoriCatalog.kotobaCards }
+    }
+    val kanjiList = remember(selectedLevel, catalogVersion) {
+        IrodoriCatalog.kanjiForLevel(selectedLevel).ifEmpty { IrodoriCatalog.kanjiCards }
+    }
     val masteredKotoba = kotobaList.count { (cardMastery[it.id]?.masteryLevel ?: 0) >= 2 }
     val masteredKanji = kanjiList.count { (cardMastery[it.id]?.masteryLevel ?: 0) >= 2 }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(MaterialTheme.colorScheme.background)
     ) {
+        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+
         Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .widthIn(max = metrics.contentMaxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 10.dp)
             ) {
-                Column {
-                    Text(
-                        text = "Flashcard Kanji & Kotoba",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "Hafal: $masteredKotoba/${kotobaList.size} Kotoba • $masteredKanji/${kanjiList.size} Kanji",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Flashcard Kanji & Kotoba",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Hafal: $masteredKotoba/${kotobaList.size} Kotoba • $masteredKanji/${kanjiList.size} Kanji",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = selectedMode == 0,
+                        onClick = { selectedMode = 0; isFlipped = false },
+                        shape = SegmentedButtonDefaults.itemShape(0, 4),
+                        modifier = Modifier.testTag("flashcard_tab_kotoba")
+                    ) { Text("Kotoba", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    SegmentedButton(
+                        selected = selectedMode == 1,
+                        onClick = { selectedMode = 1; isFlipped = false },
+                        shape = SegmentedButtonDefaults.itemShape(1, 4),
+                        modifier = Modifier.testTag("flashcard_tab_kanji")
+                    ) { Text("Kanji", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    SegmentedButton(
+                        selected = selectedMode == 2,
+                        onClick = { selectedMode = 2; isFlipped = false },
+                        shape = SegmentedButtonDefaults.itemShape(2, 4),
+                        modifier = Modifier.testTag("flashcard_tab_speed")
+                    ) { Text("Kilat", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                    SegmentedButton(
+                        selected = selectedMode == 3,
+                        onClick = { selectedMode = 3; isFlipped = false },
+                        shape = SegmentedButtonDefaults.itemShape(3, 4),
+                        modifier = Modifier.testTag("flashcard_tab_writing")
+                    ) { Text("Tulis", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                }
+
+                if (selectedMode != 3) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = selectedLevel == null,
+                            onClick = { selectedLevel = null; kotobaIndex = 0; kanjiIndex = 0; isFlipped = false },
+                            label = { Text("Semua Level") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ToriiOrangeSoft,
+                                selectedLabelColor = ToriiOrangeDark
+                            )
+                        )
+                        IrodoriLevel.entries.forEach { lvl ->
+                            FilterChip(
+                                selected = selectedLevel == lvl,
+                                onClick = { selectedLevel = lvl; kotobaIndex = 0; kanjiIndex = 0; isFlipped = false },
+                                label = { Text("${lvl.jpLabel} (${lvl.shortLabel})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = ToriiOrangeSoft,
+                                    selectedLabelColor = ToriiOrangeDark
+                                )
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = selectedMode == 0,
-                    onClick = { selectedMode = 0; isFlipped = false },
-                    shape = SegmentedButtonDefaults.itemShape(0, 4),
-                    modifier = Modifier.testTag("flashcard_tab_kotoba")
-                ) { Text("Kotoba", maxLines = 1) }
-                SegmentedButton(
-                    selected = selectedMode == 1,
-                    onClick = { selectedMode = 1; isFlipped = false },
-                    shape = SegmentedButtonDefaults.itemShape(1, 4),
-                    modifier = Modifier.testTag("flashcard_tab_kanji")
-                ) { Text("Kanji", maxLines = 1) }
-                SegmentedButton(
-                    selected = selectedMode == 2,
-                    onClick = { selectedMode = 2; isFlipped = false },
-                    shape = SegmentedButtonDefaults.itemShape(2, 4),
-                    modifier = Modifier.testTag("flashcard_tab_speed")
-                ) { Text("Kilat", maxLines = 1) }
-                SegmentedButton(
-                    selected = selectedMode == 3,
-                    onClick = { selectedMode = 3; isFlipped = false },
-                    shape = SegmentedButtonDefaults.itemShape(3, 4),
-                    modifier = Modifier.testTag("flashcard_tab_writing")
-                ) { Text("Tulis", maxLines = 1) }
-            }
-        }
-
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-
-        when (selectedMode) {
+            when (selectedMode) {
             0 -> {
                 val card = kotobaList[kotobaIndex % kotobaList.size]
                 val mastery = cardMastery[card.id]?.masteryLevel ?: 0
@@ -213,6 +267,7 @@ fun FlashcardScreen(
 
             2 -> {
                 SpeedMatchMiniGame(
+                    kotobaPool = kotobaList,
                     onWin = onSpeedMatchWin,
                     scrollToTopTrigger = scrollToTopTrigger,
                     modifier = Modifier.weight(1f)
@@ -228,6 +283,7 @@ fun FlashcardScreen(
                 )
             }
         }
+    }
     }
 }
 
@@ -259,7 +315,7 @@ private fun KotobaDeckView(
 
     Column(
         modifier = modifier
-            .widthIn(max = 600.dp)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(20.dp),
@@ -448,7 +504,7 @@ private fun KanjiDeckView(
 
     Column(
         modifier = modifier
-            .widthIn(max = 600.dp)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(20.dp),
@@ -693,6 +749,7 @@ private fun SrsRatingButtons(
 
 @Composable
 private fun SpeedMatchMiniGame(
+    kotobaPool: List<KotobaCard>,
     onWin: (pairsMatched: Int, secondsLeft: Int) -> Unit,
     scrollToTopTrigger: Int,
     modifier: Modifier = Modifier
@@ -703,7 +760,7 @@ private fun SpeedMatchMiniGame(
     }
 
     var roundSeed by remember { mutableIntStateOf(0) }
-    val pairs = remember(roundSeed) { IrodoriCatalog.kotobaCards.shuffled().take(5) }
+    val pairs = remember(roundSeed, kotobaPool) { kotobaPool.shuffled().take(5) }
     val shuffledRight = remember(roundSeed) { pairs.shuffled() }
 
     var secondsLeft by remember(roundSeed) { mutableIntStateOf(60) }
@@ -726,7 +783,7 @@ private fun SpeedMatchMiniGame(
 
     Column(
         modifier = modifier
-            .widthIn(max = 600.dp)
+            .widthIn(max = 760.dp)
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(16.dp),

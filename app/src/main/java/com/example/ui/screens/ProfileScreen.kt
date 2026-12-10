@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -94,8 +95,10 @@ import com.example.ui.theme.SakuraCoralDark
 import com.example.ui.theme.SoraBlue
 import com.example.ui.theme.SoraBlueSoft
 import com.example.ui.theme.ToriiOrange
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.theme.ToriiOrangeDark
 import com.example.ui.theme.ToriiOrangeSoft
+import com.example.ui.theme.computeResponsiveMetrics
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -153,21 +156,25 @@ fun ProfileScreen(
         }
     }
 
-    val completedUnits = IrodoriCatalog.bab0Units.count { unitProgress[it.id]?.completed == true }
+    val catalogVersion by IrodoriCatalog.catalogVersion.collectAsStateWithLifecycle()
+    val allUnits = remember(catalogVersion) { IrodoriCatalog.getAllUnits() }
+    val completedUnits = allUnits.count { unitProgress[it.id]?.completed == true }
     val masteredCards = cardMastery.values.count { it.masteryLevel >= 2 }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+
         Column(
             modifier = Modifier
-                .widthIn(max = 600.dp)
+                .widthIn(max = metrics.contentMaxWidth)
                 .fillMaxSize()
                 .verticalScroll(scrollState)
-                .padding(16.dp),
+                .padding(horizontal = metrics.horizontalPadding, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Learner Identity Banner

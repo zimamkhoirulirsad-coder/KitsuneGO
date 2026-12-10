@@ -1,11 +1,36 @@
 package com.example.data.curriculum
 
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
 /**
- * Complete Irodori Starter (入門) — Bab 0: 教室の日本語 (Bahasa Jepang di Kelas)
- * Faithfully authored from the user's attached Japan Foundation Irodori PDF (X_L00_au).
- * Ready for incremental Lesson 1, Lesson 2, ... additions in future updates.
+ * Complete Irodori Starter (入門) — Bab 0..18, A1 (初級1) — Bab 1..18, A2 (初級2) — Bab 1..18.
+ * Bab 0 is built-in for instant startup; Starter/A1/A2 packs are lazy-loaded from lightweight
+ * JSON assets so APK size and startup RAM stay minimal.
  */
 object IrodoriCatalog {
+
+    private val loadedPacks = linkedMapOf<IrodoriLevel, CurriculumPack>()
+    private val loadLock = Any()
+    private val _catalogVersion = MutableStateFlow(0)
+    val catalogVersion: StateFlow<Int> = _catalogVersion.asStateFlow()
+
+    fun ensureLoaded(context: Context) {
+        IrodoriLevel.entries.forEach { ensureLevelLoaded(context, it) }
+    }
+
+    fun ensureLevelLoaded(context: Context, level: IrodoriLevel) {
+        synchronized(loadLock) {
+            if (loadedPacks.containsKey(level)) return
+            val pack = IrodoriCurriculumLoader.loadLevelFromAssets(context.applicationContext, level)
+            if (pack != null) {
+                loadedPacks[level] = pack
+                _catalogVersion.value += 1
+            }
+        }
+    }
 
     val bab0Phrases: List<IrodoriPhrase> = listOf(
         // Section 1: 1. 出席をとります (Track 00-01 — PDF Halaman 1)
@@ -797,7 +822,7 @@ object IrodoriCatalog {
         )
     )
 
-    val lessons: List<IrodoriLesson> = listOf(
+    private val bab0Lessons: List<IrodoriLesson> = listOf(
         IrodoriLesson(
             id = "L00",
             numberLabel = "Bab 0",
@@ -805,35 +830,24 @@ object IrodoriCatalog {
             titleFurigana = "きょうしつのにほんご",
             titleId = "Bahasa Jepang di Kelas",
             subtitleId = "Absensi, aba-aba pelajaran, 9 instruksi guru, bertanya & meminta izin",
-            levelTag = "Irodori 入門 (A1)",
+            levelTag = "Irodori 入門 (Starter)",
             status = LessonStatus.READY,
-            units = bab0Units
-        ),
-        IrodoriLesson(
-            id = "L01",
-            numberLabel = "Bab 1",
-            titleJp = "こんにちは",
-            titleFurigana = "こんにちは",
-            titleId = "Salam & Sapaan Sehari-hari",
-            subtitleId = "Irodori 入門 Topik 1 (はじめまして) • Segera hadir",
-            levelTag = "Irodori 入門 (A1)",
-            status = LessonStatus.COMING_SOON,
-            units = emptyList()
-        ),
-        IrodoriLesson(
-            id = "L02",
-            numberLabel = "Bab 2",
-            titleJp = "よろしくお願いします",
-            titleFurigana = "よろしくおねがいします",
-            titleId = "Perkenalan Diri",
-            subtitleId = "Irodori 入門 Topik 1 (はじめまして) • Segera hadir",
-            levelTag = "Irodori 入門 (A1)",
-            status = LessonStatus.COMING_SOON,
-            units = emptyList()
+            units = bab0Units,
+            levelId = IrodoriLevel.STARTER.id
         )
     )
 
-    val kotobaCards: List<KotobaCard> = listOf(
+    val lessons: List<IrodoriLesson>
+        get() = synchronized(loadLock) {
+            bab0Lessons + IrodoriLevel.entries.flatMap { loadedPacks[it]?.lessons.orEmpty() }
+        }
+
+    fun lessonsForLevel(level: IrodoriLevel): List<IrodoriLesson> = synchronized(loadLock) {
+        val base = if (level == IrodoriLevel.STARTER) bab0Lessons else emptyList()
+        base + loadedPacks[level]?.lessons.orEmpty()
+    }
+
+    private val bab0KotobaCards: List<KotobaCard> = listOf(
         KotobaCard("L00_KOT_01", "L00", "教室", "きょうしつ", "kyooshitsu", "Ruang kelas", "Tempat", "教室の日本語を勉強します。", "Belajar bahasa Jepang di kelas."),
         KotobaCard("L00_KOT_02", "L00", "日本語", "にほんご", "nihongo", "Bahasa Jepang", "Bahasa", "教室の日本語", "Bahasa Jepang di kelas"),
         KotobaCard("L00_KOT_03", "L00", "出席", "しゅっせき", "shusseki", "Kehadiran / Absensi", "Aktivitas", "出席をとります。", "Saya akan mengabsen."),
@@ -860,7 +874,15 @@ object IrodoriCatalog {
         KotobaCard("L00_KOT_21", "L00", "トイレ", "トイレ", "toire", "Toilet", "Tempat", "トイレに行ってもいいですか？", "Bolehkah saya pergi ke toilet?")
     )
 
-    val kanjiCards: List<KanjiCard> = listOf(
+    val kotobaCards: List<KotobaCard>
+        get() = synchronized(loadLock) {
+            bab0KotobaCards + IrodoriLevel.entries.flatMap { loadedPacks[it]?.kotobaCards.orEmpty() }
+        }
+
+    fun kotobaForLevel(level: IrodoriLevel?): List<KotobaCard> =
+        if (level == null) kotobaCards else kotobaCards.filter { it.levelId == level.id }
+
+    private val bab0KanjiCards: List<KanjiCard> = listOf(
         KanjiCard("L00_KAN_01", "L00", "教", "Mengajar", "キョウ", "おし(える)", 11, "Tangan memegang petunjuk mengajar anak.", "教室", "きょうしつ", "Ruang kelas"),
         KanjiCard("L00_KAN_02", "L00", "室", "Ruangan", "シツ", "むろ", 9, "Atap di atas ruang tempat orang tiba.", "教室", "きょうしつ", "Ruang kelas"),
         KanjiCard("L00_KAN_03", "L00", "出", "Keluar / Hadir", "シュツ", "で(る)", 5, "Dua gunung bertumpuk melambangkan muncul keluar.", "出席", "しゅっせき", "Absensi / Kehadiran"),
@@ -882,7 +904,15 @@ object IrodoriCatalog {
         KanjiCard("L00_KAN_19", "L00", "行", "Pergi", "コウ", "い(く)", 6, "Simpang jalan tempat orang melangkah pergi.", "行ってもいいですか", "いってもいいですか", "Bolehkah saya pergi?")
     )
 
-    val kaiwaScenarios: List<KaiwaScenario> = listOf(
+    val kanjiCards: List<KanjiCard>
+        get() = synchronized(loadLock) {
+            bab0KanjiCards + IrodoriLevel.entries.flatMap { loadedPacks[it]?.kanjiCards.orEmpty() }
+        }
+
+    fun kanjiForLevel(level: IrodoriLevel?): List<KanjiCard> =
+        if (level == null) kanjiCards else kanjiCards.filter { it.levelId == level.id }
+
+    private val bab0KaiwaScenarios: List<KaiwaScenario> = listOf(
         KaiwaScenario(
             id = "L00_SC_01",
             lessonId = "L00",
@@ -938,6 +968,23 @@ object IrodoriCatalog {
             )
         )
     )
+
+    val kaiwaScenarios: List<KaiwaScenario>
+        get() = synchronized(loadLock) {
+            bab0KaiwaScenarios + IrodoriLevel.entries.flatMap { loadedPacks[it]?.kaiwaScenarios.orEmpty() }
+        }
+
+    fun kaiwaForLevel(level: IrodoriLevel?): List<KaiwaScenario> =
+        if (level == null) kaiwaScenarios else kaiwaScenarios.filter { it.levelId == level.id }
+
+    fun allPhrases(): List<IrodoriPhrase> = getAllUnits().flatMap { it.phrases }
+
+    fun phrasesForLevel(level: IrodoriLevel?): List<IrodoriPhrase> =
+        if (level == null) allPhrases()
+        else lessonsForLevel(level).flatMap { it.units }.flatMap { it.phrases }
+
+    fun getUnitsForLesson(lessonId: String): List<IrodoriUnit> =
+        lessons.firstOrNull { it.id == lessonId }?.units ?: bab0Units
 
     fun getAllUnits(): List<IrodoriUnit> = lessons.flatMap { it.units }
 

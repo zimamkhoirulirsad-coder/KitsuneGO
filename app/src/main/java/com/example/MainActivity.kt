@@ -57,6 +57,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.audio.IrodoriAudioPlayer
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.signOutUser
+import com.example.data.curriculum.IrodoriCatalog
 import com.example.data.firebase.KitsuneRepository
 import com.example.data.firebase.configureAppCheck
 import com.example.data.local.AppThemeMode
@@ -83,6 +84,8 @@ import com.example.ui.viewmodel.KitsuneViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,6 +137,13 @@ fun KitsuneAppRoot(
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isGuestMode by remember { mutableStateOf(false) }
+    val appContext = LocalContext.current.applicationContext
+
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            IrodoriCatalog.ensureLoaded(appContext)
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->

@@ -4,6 +4,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -57,6 +58,7 @@ import com.example.R
 import com.example.data.auth.attemptAutoSignIn
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.ui.components.Tactile3DButton
+import com.example.ui.theme.computeResponsiveMetrics
 import com.example.ui.theme.MatchaGreen
 import com.example.ui.theme.MatchaGreenSoft
 import com.example.ui.theme.SakuraCoral
@@ -96,7 +98,7 @@ fun AuthScreen(
         )
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
@@ -112,22 +114,20 @@ fun AuthScreen(
             .navigationBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
+        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+        val heroImageHeight = when {
+            metrics.isWide -> 280.dp
+            metrics.isShortHeight -> 150.dp
+            maxWidth < 360.dp -> 185.dp
+            else -> 225.dp
+        }
+
+        val heroBanner: @Composable (Modifier) -> Unit = { imgModifier ->
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 shadowElevation = 6.dp,
                 color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(240.dp)
+                modifier = imgModifier
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_kitsune_hero_1796776861316),
@@ -136,139 +136,181 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxSize()
                 )
             }
+        }
 
-            Spacer(Modifier.height(24.dp))
-
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = ToriiOrangeSoft
+        val authContent: @Composable (Modifier) -> Unit = { contentModifier ->
+            Column(
+                modifier = contentModifier,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = "IRODORI 入門 • 教室の日本語",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = ToriiOrangeDark,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Text(
-                text = "KitsuneGo",
-                style = MaterialTheme.typography.displayLarge,
-                color = ToriiOrange,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                text = "Belajar Bahasa Jepang Irodori jadi seru dengan gamifikasi, latihan Kaiwa suara AI Sensei, dan flashcard Kanji & Kotoba!",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(20.dp))
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                FeatureBadge(Icons.Filled.MenuBook, "Peta Bab 0", ToriiOrangeSoft, ToriiOrangeDark)
-                FeatureBadge(Icons.Filled.Mic, "Kaiwa AI Sensei", SoraBlueSoft, SoraBlue)
-                FeatureBadge(Icons.Filled.Style, "Kanji & Kotoba", MatchaGreenSoft, MatchaGreen)
-                FeatureBadge(Icons.Filled.AutoAwesome, "Streak & XP", ToriiOrangeSoft, ToriiOrange)
-            }
-
-            Spacer(Modifier.height(28.dp))
-
-            if (errorMessage != null) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SakuraCoralSoft,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 14.dp)
+                    shape = RoundedCornerShape(999.dp),
+                    color = ToriiOrangeSoft
                 ) {
                     Text(
-                        text = errorMessage!!,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = SakuraCoral,
-                        modifier = Modifier.padding(12.dp)
+                        text = "IRODORI 入門 • 初級1 (A1) • 初級2 (A2)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ToriiOrangeDark,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                     )
                 }
-            }
-
-            if (isLoading || isCheckingAutoSignIn) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(vertical = 12.dp)
-                ) {
-                    CircularProgressIndicator(
-                        color = ToriiOrange,
-                        modifier = Modifier.size(36.dp)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (isCheckingAutoSignIn) "Memeriksa sesi belajar..." else "Menghubungkan akun Google...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                Tactile3DButton(
-                    text = "Masuk dengan Google",
-                    onClick = {
-                        isLoading = true
-                        errorMessage = null
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
-                    },
-                    containerColor = ToriiOrange,
-                    shadowColor = ToriiOrangeDark,
-                    contentColor = Color.White,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "google_sign_in_button"
-                )
 
                 Spacer(Modifier.height(12.dp))
 
-                Tactile3DButton(
-                    text = "Lanjut sebagai Tamu",
-                    onClick = onContinueAsGuest,
-                    leadingIcon = Icons.Filled.PersonOutline,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    shadowColor = MaterialTheme.colorScheme.outline,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "guest_sign_in_button"
+                Text(
+                    text = "KitsuneGo",
+                    style = MaterialTheme.typography.displayLarge,
+                    color = ToriiOrange,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    text = "Belajar Bahasa Jepang Irodori Starter, A1 & A2 dengan gamifikasi, latihan Kaiwa suara AI Sensei, dan flashcard Kanji & Kotoba!",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(Modifier.height(18.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FeatureBadge(Icons.Filled.MenuBook, "Starter • A1 • A2", ToriiOrangeSoft, ToriiOrangeDark)
+                    FeatureBadge(Icons.Filled.Mic, "Kaiwa AI Sensei", SoraBlueSoft, SoraBlue)
+                    FeatureBadge(Icons.Filled.Style, "Kanji & Kotoba", MatchaGreenSoft, MatchaGreen)
+                    FeatureBadge(Icons.Filled.AutoAwesome, "Streak & XP", ToriiOrangeSoft, ToriiOrange)
+                }
+
+                Spacer(Modifier.height(24.dp))
+
+                if (errorMessage != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SakuraCoralSoft,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Text(
+                            text = errorMessage!!,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = SakuraCoral,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (isLoading || isCheckingAutoSignIn) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = ToriiOrange,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = if (isCheckingAutoSignIn) "Memeriksa sesi belajar..." else "Menghubungkan akun Google...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Tactile3DButton(
+                        text = "Masuk dengan Google",
+                        onClick = {
+                            isLoading = true
+                            errorMessage = null
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                scope = scope,
+                                onAuthCancelled = {
+                                    isLoading = false
+                                }
+                            )
+                        },
+                        containerColor = ToriiOrange,
+                        shadowColor = ToriiOrangeDark,
+                        contentColor = Color.White,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "google_sign_in_button"
+                    )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Tactile3DButton(
+                        text = "Lanjut sebagai Tamu",
+                        onClick = onContinueAsGuest,
+                        leadingIcon = Icons.Filled.PersonOutline,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        shadowColor = MaterialTheme.colorScheme.outline,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "guest_sign_in_button"
+                    )
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    text = "Mode Tamu tersimpan lokal di perangkat. Masuk dengan Google kapan saja untuk sinkronisasi cloud.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
                 )
             }
+        }
 
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = "Mode Tamu tersimpan lokal di perangkat. Masuk dengan Google kapan saja untuk sinkronisasi cloud.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+        if (metrics.isWide) {
+            Row(
+                modifier = Modifier
+                    .widthIn(max = metrics.contentMaxWidth)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                heroBanner(
+                    Modifier
+                        .weight(0.95f)
+                        .height(heroImageHeight)
+                )
+                authContent(Modifier.weight(1.05f))
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 520.dp)
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                heroBanner(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(heroImageHeight)
+                )
+                Spacer(Modifier.height(20.dp))
+                authContent(Modifier.fillMaxWidth())
+            }
         }
     }
 }

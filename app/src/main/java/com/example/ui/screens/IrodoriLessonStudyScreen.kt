@@ -150,7 +150,10 @@ fun IrodoriLessonStudyScreen(
 
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
-    val allUnits = remember { IrodoriCatalog.bab0Units }
+    val allUnits = remember(initialUnitId) {
+        val targetLessonId = IrodoriCatalog.findUnit(initialUnitId)?.lessonId ?: "L00"
+        IrodoriCatalog.getUnitsForLesson(targetLessonId)
+    }
     val initialIndex = remember(initialUnitId) {
         allUnits.indexOfFirst { it.id == initialUnitId }.coerceAtLeast(0)
     }

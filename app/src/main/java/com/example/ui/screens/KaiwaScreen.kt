@@ -17,6 +17,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -82,8 +83,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.theme.computeResponsiveMetrics
 import com.example.R
 import com.example.data.audio.VoiceAudioRecorder
 import com.example.data.curriculum.IrodoriCatalog
@@ -165,91 +169,102 @@ fun KaiwaScreen(
         }
     }
 
-    Column(
+    val catalogVersion by IrodoriCatalog.catalogVersion.collectAsStateWithLifecycle()
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Header & Mode Switcher
+        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+
         Column(
-            modifier = Modifier
-                .widthIn(max = 600.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_kitsune_sensei_1796776861607),
-                    contentDescription = "Kitsune Sensei Kaiwa",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(CircleShape)
-                        .border(2.dp, SoraBlue, CircleShape)
-                )
-                Spacer(Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = "Latihan Kaiwa (会話)",
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onBackground
+            // Header & Mode Switcher
+            Column(
+                modifier = Modifier
+                    .widthIn(max = metrics.contentMaxWidth)
+                    .fillMaxWidth()
+                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_kitsune_sensei_1796776861607),
+                        contentDescription = "Kitsune Sensei Kaiwa",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .border(2.dp, SoraBlue, CircleShape)
                     )
-                    Text(
-                        text = "Transkripsi suara & Roleplay cepat bersama Kitsune Sensei",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Latihan Kaiwa (会話)",
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Transkripsi suara & Roleplay cepat bersama Kitsune Sensei",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = selectedTab == 0,
+                        onClick = {
+                            recorder.stopAndDiscard()
+                            onStopAudio()
+                            onRoleplayRecordingChange(false)
+                            selectedTab = 0
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                        icon = { Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("kaiwa_tab_pronunciation")
+                    ) {
+                        Text("Ucap", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = selectedTab == 1,
+                        onClick = {
+                            recorder.stopAndDiscard()
+                            onStopAudio()
+                            onPronunciationRecordingChange(false)
+                            selectedTab = 1
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                        icon = { Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("kaiwa_tab_roleplay")
+                    ) {
+                        Text("Roleplay", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = selectedTab == 2,
+                        onClick = {
+                            recorder.stopAndDiscard()
+                            onPronunciationRecordingChange(false)
+                            onRoleplayRecordingChange(false)
+                            selectedTab = 2
+                        },
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                        icon = { Icon(Icons.Filled.Headphones, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("kaiwa_tab_shadowing")
+                    ) {
+                        Text("Shadow", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = selectedTab == 0,
-                    onClick = {
-                        recorder.stopAndDiscard()
-                        onStopAudio()
-                        onRoleplayRecordingChange(false)
-                        selectedTab = 0
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-                    icon = { Icon(Icons.Filled.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("kaiwa_tab_pronunciation")
-                ) {
-                    Text("Ucap", maxLines = 1)
-                }
-                SegmentedButton(
-                    selected = selectedTab == 1,
-                    onClick = {
-                        recorder.stopAndDiscard()
-                        onStopAudio()
-                        onPronunciationRecordingChange(false)
-                        selectedTab = 1
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-                    icon = { Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("kaiwa_tab_roleplay")
-                ) {
-                    Text("Roleplay", maxLines = 1)
-                }
-                SegmentedButton(
-                    selected = selectedTab == 2,
-                    onClick = {
-                        recorder.stopAndDiscard()
-                        onPronunciationRecordingChange(false)
-                        onRoleplayRecordingChange(false)
-                        selectedTab = 2
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-                    icon = { Icon(Icons.Filled.Headphones, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("kaiwa_tab_shadowing")
-                ) {
-                    Text("Shadow", maxLines = 1)
-                }
-            }
-        }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 
@@ -326,6 +341,7 @@ fun KaiwaScreen(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -363,16 +379,17 @@ private fun PronunciationDrillSection(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Pilih Frasa Irodori Bab 0:",
+            text = "Pilih Frasa Irodori (Starter, A1, A2):",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
+        val phrases = remember { IrodoriCatalog.allPhrases() }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             contentPadding = PaddingValues(end = 8.dp)
         ) {
-            items(IrodoriCatalog.bab0Phrases, key = { it.id }) { item ->
+            items(phrases, key = { it.id }) { item ->
                 FilterChip(
                     selected = item.id == phrase.id,
                     onClick = { onSelectPhrase(item) },
@@ -849,7 +866,7 @@ private fun RoleplayBubble(
             ),
             color = if (msg.fromSensei) MaterialTheme.colorScheme.surface else ToriiOrange,
             border = if (msg.fromSensei) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null,
-            modifier = Modifier.widthIn(max = 310.dp)
+            modifier = Modifier.widthIn(max = 440.dp)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 if (msg.fromSensei) {
