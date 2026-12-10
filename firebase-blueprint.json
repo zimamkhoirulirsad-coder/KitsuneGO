@@ -1,0 +1,134 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated learner profile with KitsuneGo gamification state and display preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "Learner display name (1-80 chars)." },
+        "xp": { "type": "integer", "description": "Total accumulated experience points." },
+        "gems": { "type": "integer", "description": "Total Koban gems balance." },
+        "hearts": { "type": "integer", "description": "Current heart lives (0-5)." },
+        "streakCount": { "type": "integer", "description": "Consecutive study days." },
+        "todayXp": { "type": "integer", "description": "XP earned on the current study day." },
+        "dailyGoalXp": { "type": "integer", "description": "Daily XP target (10-500)." },
+        "lastStudyDate": { "type": "string", "description": "YYYY-MM-DD date string of last completed activity." },
+        "showFurigana": { "type": "boolean", "description": "Whether to display Furigana reading hints." },
+        "showRomaji": { "type": "boolean", "description": "Whether to display Romaji hints." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "xp",
+        "gems",
+        "hearts",
+        "streakCount",
+        "todayXp",
+        "dailyGoalXp",
+        "lastStudyDate",
+        "showFurigana",
+        "showRomaji",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UnitProgress": {
+      "title": "UnitProgress",
+      "description": "Completion and best performance record for an Irodori curriculum unit.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "unitId": { "type": "string", "description": "Unique unit identifier (e.g. L00_U01)." },
+        "lessonId": { "type": "string", "description": "Parent lesson identifier (e.g. L00)." },
+        "completed": { "type": "boolean", "description": "Whether the learner has passed this unit." },
+        "bestScore": { "type": "integer", "description": "Highest accuracy percentage (0-100)." },
+        "stars": { "type": "integer", "description": "Earned mastery stars (0-3)." },
+        "attempts": { "type": "integer", "description": "Total completed attempts." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "unitId",
+        "lessonId",
+        "completed",
+        "bestScore",
+        "stars",
+        "attempts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CardMastery": {
+      "title": "CardMastery",
+      "description": "Spaced-repetition mastery progress for a Kotoba or Kanji flashcard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "cardId": { "type": "string", "description": "Flashcard identifier (e.g. L00_KOT_01 or L00_KAN_01)." },
+        "cardType": { "type": "string", "enum": ["kotoba", "kanji"], "description": "Deck category." },
+        "masteryLevel": { "type": "integer", "description": "Mastery level from 0 (new) to 4 (mastered)." },
+        "reviewCount": { "type": "integer", "description": "Total review count." },
+        "correctCount": { "type": "integer", "description": "Total remembered count." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "cardId",
+        "cardType",
+        "masteryLevel",
+        "reviewCount",
+        "correctCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KaiwaLog": {
+      "title": "KaiwaLog",
+      "description": "Completed Kaiwa speaking drill or AI Sensei roleplay session record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "scenarioId": { "type": "string", "description": "Phrase or scenario identifier." },
+        "mode": { "type": "string", "enum": ["pronunciation", "roleplay"], "description": "Kaiwa practice mode." },
+        "score": { "type": "integer", "description": "Pronunciation or conversation score (0-100)." },
+        "xpEarned": { "type": "integer", "description": "XP awarded for this session." },
+        "summary": { "type": "string", "description": "Short feedback summary in Bahasa Indonesia." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "scenarioId",
+        "mode",
+        "score",
+        "xpEarned",
+        "summary",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Learner profile, XP, streak, Koban gems, hearts, and learning preferences."
+    },
+    "/users/{userId}/unitProgress/{unitId}": {
+      "schema": { "$ref": "#/entities/UnitProgress" },
+      "description": "Per-unit completion state, best accuracy, and stars."
+    },
+    "/users/{userId}/cardMastery/{cardId}": {
+      "schema": { "$ref": "#/entities/CardMastery" },
+      "description": "Per-card SRS mastery progress for Kotoba and Kanji flashcards."
+    },
+    "/users/{userId}/kaiwaLogs/{logId}": {
+      "schema": { "$ref": "#/entities/KaiwaLog" },
+      "description": "History of Kaiwa speaking drills and AI Sensei roleplay sessions."
+    }
+  }
+}

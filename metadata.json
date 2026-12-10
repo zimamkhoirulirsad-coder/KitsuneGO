@@ -1,0 +1,6 @@
+{
+  "name": "KitsuneGo",
+  "description": "Aplikasi belajar bahasa Jepang berbasis Irodori dengan gamifikasi ala Duolingo, latihan Kaiwa AI Sensei, dan flashcard Kanji & Kotoba.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
