@@ -15,8 +15,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.data.curriculum.IrodoriCatalog
-import com.example.data.curriculum.KotobaCard
+import com.example.data.anki.AnkiDeckCatalog
+import com.example.data.anki.DeckCategory
+import com.example.data.anki.FlashcardItem
 import java.util.Calendar
 
 private const val CHANNEL_ID = "kitsunego_streak_reminder"
@@ -24,16 +25,18 @@ private const val NOTIFICATION_ID = 4201
 private const val REMINDER_REQUEST_CODE = 4202
 
 /**
- * Returns a deterministic Kotoba of the Day based on the calendar day of year.
+ * Returns a deterministic daily Kanji/Kotoba flashcard based on the calendar day of year.
  */
-fun getKotobaOfTheDay(): KotobaCard {
-    val cards = IrodoriCatalog.kotobaCards
+fun getDailyFlashcardSpotlight(): FlashcardItem {
+    val cards = AnkiDeckCatalog.builtInCards.filter {
+        it.category == DeckCategory.KANJI || it.category == DeckCategory.KOTOBA
+    }.ifEmpty { AnkiDeckCatalog.builtInCards }
     val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
     return cards[dayOfYear % cards.size]
 }
 
 /**
- * Manages daily streak reminder notifications using battery-friendly inexact alarms
+ * Manages daily SRS review reminder notifications using battery-friendly inexact alarms
  * (Google Play policy compliant — requires no exact-alarm special permissions).
  */
 object StreakReminderScheduler {
@@ -43,10 +46,10 @@ object StreakReminderScheduler {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Pengingat Streak KitsuneGo",
+                "Pengingat Ulasan KitsuneGo",
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Pengingat harian dari Kitsune untuk menjaga streak belajar Irodori dan Kotoba hari ini."
+                description = "Pengingat harian untuk mengulas kartu flashcard Kanji & Kotoba agar hafalan tidak lupa."
             }
             manager.createNotificationChannel(channel)
         }
@@ -95,7 +98,7 @@ object StreakReminderScheduler {
         if (!hasNotificationPermission(context)) return false
         ensureChannel(context)
 
-        val kotoba = getKotobaOfTheDay()
+        val card = getDailyFlashcardSpotlight()
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -106,13 +109,14 @@ object StreakReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val readingHint = card.reading.ifBlank { card.romaji }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Waktunya jaga streak KitsuneGo!")
-            .setContentText("Kotoba hari ini: ${kotoba.japanese} (${kotoba.romaji}) = ${kotoba.indonesian}")
+            .setContentTitle("Waktunya ulas flashcard KitsuneGo!")
+            .setContentText("Kartu hari ini: ${card.front} ($readingHint) = ${card.meaningId}")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "Kitsune Sensei menunggumu di kelas Irodori! Yuk latihan 3 menit hari ini.\nKotoba Hari Ini: ${kotoba.japanese} (${kotoba.furigana}) — ${kotoba.indonesian}."
+                    "Yuk jaga streak hafalanmu hari ini! Kartu sorotan: ${card.front} ($readingHint) — ${card.meaningId}."
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

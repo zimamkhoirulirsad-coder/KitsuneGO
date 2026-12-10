@@ -19,13 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.Quiz
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Style
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Quiz
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,10 +54,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.data.audio.IrodoriAudioPlayer
+import com.example.data.anki.AnkiStorage
 import com.example.data.auth.onGoogleSignInClicked
 import com.example.data.auth.signOutUser
-import com.example.data.curriculum.IrodoriCatalog
 import com.example.data.firebase.KitsuneRepository
 import com.example.data.firebase.configureAppCheck
 import com.example.data.local.AppThemeMode
@@ -69,23 +68,20 @@ import com.example.ui.components.LiquidGlassBackdropSource
 import com.example.ui.components.LiquidGlassBarContentClearance
 import com.example.ui.components.LiquidGlassFloatingBottomBar
 import com.example.ui.components.Tactile3DButton
+import com.example.ui.screens.AnkiPracticeScreen
+import com.example.ui.screens.AnkiStatsProfileScreen
+import com.example.ui.screens.AnkiStudySessionScreen
 import com.example.ui.screens.AuthScreen
-import com.example.ui.screens.FlashcardScreen
-import com.example.ui.screens.IrodoriLessonStudyScreen
-import com.example.ui.screens.KaiwaScreen
-import com.example.ui.screens.LearningPathScreen
-import com.example.ui.screens.ProfileScreen
-import com.example.ui.screens.QuizSessionScreen
+import com.example.ui.screens.CardBrowserScreen
+import com.example.ui.screens.DeckHomeScreen
 import com.example.ui.theme.KitsuneGoTheme
 import com.example.ui.theme.ToriiOrange
 import com.example.ui.theme.ToriiOrangeDark
-import com.example.ui.viewmodel.DataUiState
-import com.example.ui.viewmodel.KitsuneViewModel
+import com.example.ui.viewmodel.AnkiUiState
+import com.example.ui.viewmodel.AnkiViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,11 +116,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val mainTabs = listOf(
-    GlassNavItem("Peta", Icons.Filled.Map, Icons.Outlined.Map, "nav_tab_path"),
-    GlassNavItem("Kaiwa", Icons.Filled.Mic, Icons.Outlined.Mic, "nav_tab_kaiwa"),
-    GlassNavItem("Kartu", Icons.Filled.Style, Icons.Outlined.Style, "nav_tab_flashcards"),
-    GlassNavItem("Profil", Icons.Filled.AccountCircle, Icons.Outlined.AccountCircle, "nav_tab_profile")
+private val ankiTabs = listOf(
+    GlassNavItem("Deck", Icons.Filled.Style, Icons.Outlined.Style, "nav_tab_decks"),
+    GlassNavItem("Latihan", Icons.Filled.Quiz, Icons.Outlined.Quiz, "nav_tab_practice"),
+    GlassNavItem("Jelajah", Icons.Filled.Search, Icons.Outlined.Search, "nav_tab_browser"),
+    GlassNavItem("Statistik", Icons.Filled.BarChart, Icons.Outlined.BarChart, "nav_tab_stats")
 )
 
 @Composable
@@ -137,13 +133,6 @@ fun KitsuneAppRoot(
 ) {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isGuestMode by remember { mutableStateOf(false) }
-    val appContext = LocalContext.current.applicationContext
-
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            IrodoriCatalog.ensureLoaded(appContext)
-        }
-    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -161,7 +150,7 @@ fun KitsuneAppRoot(
         user != null -> {
             val uid = user.uid
             key(uid) {
-                KitsuneAuthenticatedShell(
+                KitsuneAnkiShell(
                     sessionKey = uid,
                     isGuest = false,
                     userEmail = user.email,
@@ -178,7 +167,7 @@ fun KitsuneAppRoot(
 
         isGuestMode -> {
             key("guest_local") {
-                KitsuneAuthenticatedShell(
+                KitsuneAnkiShell(
                     sessionKey = "guest_local",
                     isGuest = true,
                     userEmail = null,
@@ -211,7 +200,7 @@ fun KitsuneAppRoot(
 }
 
 @Composable
-private fun KitsuneAuthenticatedShell(
+private fun KitsuneAnkiShell(
     sessionKey: String,
     isGuest: Boolean,
     userEmail: String?,
@@ -226,50 +215,39 @@ private fun KitsuneAuthenticatedShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val audioPlayer = remember(context, assistPrefs) {
-        IrodoriAudioPlayer(context) { assistPrefs.nativeAudioBaseUrl.value }
-    }
     val snackbarHostState = remember { SnackbarHostState() }
     val backdropLayer = rememberGraphicsLayer()
-
-    DisposableEffect(audioPlayer) {
-        onDispose { audioPlayer.release() }
-    }
 
     val factory = remember(sessionKey, isGuest, context, assistPrefs) {
         viewModelFactory {
             initializer {
+                val appContext = context.applicationContext
                 val store = if (isGuest) {
-                    GuestLocalRepository(context.applicationContext)
+                    GuestLocalRepository(appContext)
                 } else {
-                    KitsuneRepository(context.applicationContext)
+                    KitsuneRepository(appContext)
                 }
-                KitsuneViewModel(
+                val storage = AnkiStorage(appContext)
+                AnkiViewModel(
                     repository = store,
+                    ankiStorage = storage,
                     assistPrefs = assistPrefs
                 )
             }
         }
     }
 
-    val viewModel: KitsuneViewModel = viewModel(
-        key = sessionKey,
+    val viewModel: AnkiViewModel = viewModel(
+        key = "anki_$sessionKey",
         factory = factory
     )
 
-    val dashboardState by viewModel.dashboardState.collectAsStateWithLifecycle()
-    val activeQuiz by viewModel.activeQuiz.collectAsStateWithLifecycle()
-    val pronunciationState by viewModel.pronunciationState.collectAsStateWithLifecycle()
-    val roleplayState by viewModel.roleplayState.collectAsStateWithLifecycle()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
-    val missedExerciseIds by viewModel.missedExerciseIds.collectAsStateWithLifecycle()
-    val kotobaClaimedToday by viewModel.kotobaClaimedToday.collectAsStateWithLifecycle()
     val reminderSettings by viewModel.reminderSettings.collectAsStateWithLifecycle()
-    val nativeAudioBaseUrl by viewModel.nativeAudioBaseUrl.collectAsStateWithLifecycle()
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
-    var activeStudyUnitId by remember { mutableStateOf<String?>(null) }
-    var audioCacheVersion by remember { mutableIntStateOf(0) }
     val scrollToTopTicks = remember { mutableStateListOf(0, 0, 0, 0) }
 
     LaunchedEffect(snackbarMessage) {
@@ -280,41 +258,26 @@ private fun KitsuneAuthenticatedShell(
         }
     }
 
-    val quiz = activeQuiz
-    if (quiz != null) {
-        val profile = (dashboardState as? DataUiState.Success)?.data?.profile
-        QuizSessionScreen(
-            quizState = quiz,
-            showFurigana = profile?.showFurigana ?: true,
-            showRomaji = profile?.showRomaji ?: true,
-            onSelectOption = viewModel::selectQuizOption,
-            onToggleWordToken = viewModel::toggleWordBankToken,
-            onSelectMatchPair = viewModel::selectMatchPairSide,
-            onSubmitAnswer = viewModel::submitCurrentExercise,
-            onContinue = viewModel::advanceQuizStep,
-            onPlayAudio = { text, slow -> audioPlayer.speak(text, slow) },
-            onClose = viewModel::closeQuiz
-        )
-        return
-    }
-
-    val studyUnitId = activeStudyUnitId
-    if (studyUnitId != null) {
-        val dashboardData = (dashboardState as? DataUiState.Success)?.data
-        IrodoriLessonStudyScreen(
-            initialUnitId = studyUnitId,
-            unitProgress = dashboardData?.unitProgress ?: emptyMap(),
-            defaultShowFurigana = dashboardData?.profile?.showFurigana ?: true,
-            defaultShowRomaji = dashboardData?.profile?.showRomaji ?: true,
-            onPlayTrackOrPhrase = { trackKey, jp, speed ->
-                audioPlayer.playTrackOrSpeak(trackKey, jp, speed)
+    val session = activeSession
+    if (session != null) {
+        val dashboard = (uiState as? AnkiUiState.Success)?.data
+        AnkiStudySessionScreen(
+            session = session,
+            srsProgress = dashboard?.srsProgress ?: emptyMap(),
+            defaultShowFurigana = dashboard?.profile?.showFurigana ?: true,
+            defaultShowRomaji = dashboard?.profile?.showRomaji ?: true,
+            onRevealAnswer = viewModel::revealCurrentCard,
+            onGrade = viewModel::gradeCurrentCard,
+            onUndo = viewModel::undoLastGrade,
+            onToggleReverseMode = viewModel::toggleSessionReverseMode,
+            onCramAgain = {
+                if (session.deck.id == "daily_review_all") {
+                    viewModel.startDailyReviewAll()
+                } else {
+                    viewModel.startDeckStudy(session.deck.id, cramMode = true)
+                }
             },
-            onStopAudio = { audioPlayer.stop() },
-            onStartQuiz = { unit ->
-                activeStudyUnitId = null
-                viewModel.startUnitQuiz(unit)
-            },
-            onClose = { activeStudyUnitId = null }
+            onClose = viewModel::closeStudySession
         )
         return
     }
@@ -324,14 +287,12 @@ private fun KitsuneAuthenticatedShell(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Main scrollable content fills edge-to-edge behind the Liquid Glass capsule
-        // so the real-time backdrop blur samples live content and illustrations.
         LiquidGlassBackdropSource(
             backdropLayer = backdropLayer,
             modifier = Modifier.fillMaxSize()
         ) {
-            when (val state = dashboardState) {
-                is DataUiState.Loading -> {
+            when (val state = uiState) {
+                is AnkiUiState.Loading -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -346,7 +307,7 @@ private fun KitsuneAuthenticatedShell(
                             )
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = "Menyiapkan kelas KitsuneGo...",
+                                text = "Menyiapkan deck flashcard...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -354,7 +315,7 @@ private fun KitsuneAuthenticatedShell(
                     }
                 }
 
-                is DataUiState.Error -> {
+                is AnkiUiState.Error -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -368,7 +329,7 @@ private fun KitsuneAuthenticatedShell(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Gagal memuat progres belajar",
+                                text = "Gagal memuat data hafalan",
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = MaterialTheme.colorScheme.error
                             )
@@ -381,7 +342,8 @@ private fun KitsuneAuthenticatedShell(
                             Tactile3DButton(
                                 text = "Keluar & Masuk Ulang",
                                 onClick = {
-                                    signOutUser(credentialManager, scope, onSignedOut)
+                                    if (isGuest) onSignedOut()
+                                    else signOutUser(credentialManager, scope, onSignedOut)
                                 },
                                 containerColor = ToriiOrange,
                                 shadowColor = ToriiOrangeDark
@@ -390,105 +352,89 @@ private fun KitsuneAuthenticatedShell(
                     }
                 }
 
-                is DataUiState.Success -> {
+                is AnkiUiState.Success -> {
                     val data = state.data
                     val contentModifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
 
-                    val weakItemCount = missedExerciseIds.size +
-                        data.cardMastery.values.count { it.reviewCount > 0 && it.masteryLevel < 2 }
-
-                    val cachedAudioSummary = remember(audioCacheVersion, selectedTabIndex) {
-                        val count = audioPlayer.getCachedTrackCount()
-                        val kb = audioPlayer.getCacheSizeBytes() / 1024L
-                        if (kb >= 1024L) {
-                            String.format("%d track (%.1f MB)", count, kb / 1024.0)
-                        } else {
-                            "$count track ($kb KB)"
-                        }
-                    }
-
                     Crossfade(
                         targetState = selectedTabIndex,
                         animationSpec = tween(durationMillis = 180),
-                        label = "kitsune_tab_crossfade"
+                        label = "kitsune_anki_tab_crossfade"
                     ) { tabIndex ->
                         when (tabIndex) {
-                            0 -> LearningPathScreen(
-                                profile = data.profile,
-                                unitProgress = data.unitProgress,
-                                onOpenLessonStudy = { unitId -> activeStudyUnitId = unitId },
-                                onPlayAudio = { jp -> audioPlayer.speak(jp, slow = false) },
-                                onPlayAudioSlow = { jp -> audioPlayer.speak(jp, slow = true) },
-                                onHeartsClick = {
-                                    if (data.profile.hearts < 5) {
-                                        selectedTabIndex = 3
-                                    } else {
-                                        viewModel.showMessage("Hati kamu penuh (5/5)! Ayo lanjut belajar!")
-                                    }
-                                },
-                                weakItemCount = weakItemCount,
-                                kotobaClaimedToday = kotobaClaimedToday,
-                                onStartSmartReview = viewModel::startSmartReviewSession,
-                                onClaimDailyKotoba = viewModel::claimDailyKotobaBonus,
+                            0 -> DeckHomeScreen(
+                                data = data,
                                 isDarkTheme = isDarkTheme,
                                 onToggleTheme = onToggleQuickTheme,
+                                onStartDailyReview = viewModel::startDailyReviewAll,
+                                onStartDeckStudy = viewModel::startDeckStudy,
+                                onCreateDeck = viewModel::createCustomDeck,
+                                onDeleteDeck = viewModel::deleteCustomDeck,
+                                onResetDeck = viewModel::resetDeckSrs,
+                                onAddCardToDeck = { deckId, category, front, reading, romaji, meaningId, onyomi, kunyomi, exampleJp, exampleId, noteId ->
+                                    viewModel.saveCustomCard(
+                                        existingId = null,
+                                        deckId = deckId,
+                                        category = category,
+                                        front = front,
+                                        reading = reading,
+                                        romaji = romaji,
+                                        meaningId = meaningId,
+                                        onyomi = onyomi,
+                                        kunyomi = kunyomi,
+                                        exampleJp = exampleJp,
+                                        exampleId = exampleId,
+                                        noteId = noteId
+                                    )
+                                },
                                 scrollToTopTrigger = scrollToTopTicks[0],
                                 modifier = contentModifier
                             )
 
-                            1 -> KaiwaScreen(
-                                profile = data.profile,
-                                pronunciationState = pronunciationState,
-                                roleplayState = roleplayState,
-                                onSelectPhrase = viewModel::selectPronunciationPhrase,
-                                onPronunciationRecordingChange = viewModel::setPronunciationRecording,
-                                onPronunciationAudioReady = viewModel::analyzePronunciationAudio,
-                                onPronunciationError = viewModel::setPronunciationError,
-                                onSelectScenario = viewModel::selectRoleplayScenario,
-                                onRoleplayRecordingChange = viewModel::setRoleplayRecording,
-                                onSendRoleplayText = viewModel::sendRoleplayText,
-                                onSendRoleplayAudio = viewModel::sendRoleplayAudio,
-                                onRoleplayError = viewModel::setRoleplayError,
-                                onPlayAudio = { jp, slow -> audioPlayer.speak(jp, slow) },
-                                hasNativeAudioSource = nativeAudioBaseUrl.startsWith("https://"),
-                                onPlayShadowingLine = { trackKey, jp, speed ->
-                                    audioPlayer.playTrackOrSpeak(trackKey, jp, speed)
-                                },
-                                onStopAudio = { audioPlayer.stop() },
-                                onCompleteShadowingTrack = viewModel::recordShadowingCompletion,
+                            1 -> AnkiPracticeScreen(
+                                data = data,
+                                onPracticeReward = viewModel::recordPracticeXp,
                                 scrollToTopTrigger = scrollToTopTicks[1],
                                 modifier = contentModifier
                             )
 
-                            2 -> FlashcardScreen(
-                                profile = data.profile,
-                                cardMastery = data.cardMastery,
-                                onRateCard = viewModel::rateFlashcard,
-                                onSpeedMatchWin = viewModel::recordSpeedMatchVictory,
-                                onWritingPracticeComplete = viewModel::recordWritingPracticeSuccess,
-                                onPlayAudio = { jp, slow -> audioPlayer.speak(jp, slow) },
+                            2 -> CardBrowserScreen(
+                                data = data,
+                                onSaveCard = viewModel::saveCustomCard,
+                                onDeleteCustomCard = viewModel::deleteCustomCard,
+                                onResetCardSrs = viewModel::resetCardSrs,
                                 scrollToTopTrigger = scrollToTopTicks[2],
                                 modifier = contentModifier
                             )
 
-                            else -> ProfileScreen(
-                                profile = data.profile,
+                            else -> AnkiStatsProfileScreen(
+                                data = data,
                                 userEmail = userEmail,
-                                unitProgress = data.unitProgress,
-                                cardMastery = data.cardMastery,
-                                kaiwaLogs = data.kaiwaLogs,
+                                isGuest = isGuest,
+                                themeMode = themeMode,
+                                reminderSettings = reminderSettings,
+                                onSelectThemeMode = onSelectThemeMode,
                                 onUpdatePreferences = viewModel::updatePreferences,
-                                onRefillHearts = viewModel::refillHearts,
-                                onSignOut = {
-                                    if (isGuest) {
-                                        onSignedOut()
+                                onUpdateReminder = { enabled, hour, minute ->
+                                    viewModel.updateReminderSettings(enabled, hour, minute)
+                                    if (enabled) {
+                                        StreakReminderScheduler.scheduleDailyReminder(context, hour, minute)
+                                        val timeLabel = String.format("%02d:%02d", hour, minute)
+                                        viewModel.showMessage("Pengingat ulasan harian aktif pukul $timeLabel!")
                                     } else {
-                                        signOutUser(credentialManager, scope, onSignedOut)
+                                        StreakReminderScheduler.cancelDailyReminder(context)
+                                        viewModel.showMessage("Pengingat ulasan harian dimatikan.")
                                     }
                                 },
-                                isGuest = isGuest,
+                                onSendTestReminder = {
+                                    val sent = StreakReminderScheduler.showReminderNow(context)
+                                    viewModel.showMessage(
+                                        if (sent) "Notifikasi pengingat KitsuneGo dikirim!"
+                                        else "Aktifkan izin notifikasi dulu di pengaturan HP."
+                                    )
+                                },
                                 onConnectGoogle = if (isGuest) {
                                     {
                                         onGoogleSignInClicked(
@@ -500,35 +446,13 @@ private fun KitsuneAuthenticatedShell(
                                         )
                                     }
                                 } else null,
-                                reminderSettings = reminderSettings,
-                                onUpdateReminder = { enabled, hour, minute ->
-                                    viewModel.updateReminderSettings(enabled, hour, minute)
-                                    if (enabled) {
-                                        StreakReminderScheduler.scheduleDailyReminder(context, hour, minute)
-                                        val timeLabel = String.format("%02d:%02d", hour, minute)
-                                        viewModel.showMessage("Pengingat streak harian aktif setiap pukul $timeLabel!")
+                                onSignOut = {
+                                    if (isGuest) {
+                                        onSignedOut()
                                     } else {
-                                        StreakReminderScheduler.cancelDailyReminder(context)
-                                        viewModel.showMessage("Pengingat streak harian dimatikan.")
+                                        signOutUser(credentialManager, scope, onSignedOut)
                                     }
                                 },
-                                onSendTestReminder = {
-                                    val sent = StreakReminderScheduler.showReminderNow(context)
-                                    viewModel.showMessage(
-                                        if (sent) "Notifikasi pengingat Kitsune dikirim!"
-                                        else "Aktifkan izin notifikasi dulu di pengaturan HP."
-                                    )
-                                },
-                                nativeAudioBaseUrl = nativeAudioBaseUrl,
-                                cachedAudioSummary = cachedAudioSummary,
-                                onSaveNativeAudioUrl = viewModel::updateNativeAudioBaseUrl,
-                                onClearAudioCache = {
-                                    audioPlayer.clearCache()
-                                    audioCacheVersion += 1
-                                    viewModel.showMessage("Cache audio lokal dibersihkan.")
-                                },
-                                themeMode = themeMode,
-                                onSelectThemeMode = onSelectThemeMode,
                                 scrollToTopTrigger = scrollToTopTicks[3],
                                 modifier = contentModifier
                             )
@@ -538,7 +462,6 @@ private fun KitsuneAuthenticatedShell(
             }
         }
 
-        // Snackbar positioned cleanly above the floating Liquid Glass bar
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
@@ -547,9 +470,8 @@ private fun KitsuneAuthenticatedShell(
                 .padding(bottom = LiquidGlassBarContentClearance)
         )
 
-        // Floating iOS 26 Liquid Glass navigation capsule overlaid on top of live content
         LiquidGlassFloatingBottomBar(
-            items = mainTabs,
+            items = ankiTabs,
             selectedIndex = selectedTabIndex,
             backdropLayer = backdropLayer,
             onSelectTab = { index -> selectedTabIndex = index },

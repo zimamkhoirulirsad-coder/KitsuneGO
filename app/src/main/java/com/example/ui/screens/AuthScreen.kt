@@ -148,7 +148,7 @@ fun AuthScreen(
                     color = ToriiOrangeSoft
                 ) {
                     Text(
-                        text = "IRODORI 入門 • 初級1 (A1) • 初級2 (A2)",
+                        text = "SRS FLASHCARD • KANJI • KOTOBA • KANA",
                         style = MaterialTheme.typography.labelMedium,
                         color = ToriiOrangeDark,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
@@ -167,7 +167,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(6.dp))
 
                 Text(
-                    text = "Belajar Bahasa Jepang Irodori Starter, A1 & A2 dengan gamifikasi, latihan Kaiwa suara AI Sensei, dan flashcard Kanji & Kotoba!",
+                    text = "Aplikasi flashcard hafalan Bahasa Jepang ala Anki dengan jadwal Spaced Repetition (SM-2) untuk Kanji, Kotoba, Bunpou, Kana, dan deck buatanmu sendiri.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -180,10 +180,9 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    FeatureBadge(Icons.Filled.MenuBook, "Starter • A1 • A2", ToriiOrangeSoft, ToriiOrangeDark)
-                    FeatureBadge(Icons.Filled.Mic, "Kaiwa AI Sensei", SoraBlueSoft, SoraBlue)
-                    FeatureBadge(Icons.Filled.Style, "Kanji & Kotoba", MatchaGreenSoft, MatchaGreen)
-                    FeatureBadge(Icons.Filled.AutoAwesome, "Streak & XP", ToriiOrangeSoft, ToriiOrange)
+                    FeatureBadge(Icons.Filled.Style, "SRS ala Anki", ToriiOrangeSoft, ToriiOrangeDark)
+                    FeatureBadge(Icons.Filled.MenuBook, "350+ Kartu N5–N4", SoraBlueSoft, SoraBlue)
+                    FeatureBadge(Icons.Filled.AutoAwesome, "Deck & Kartu Custom", MatchaGreenSoft, MatchaGreen)
                 }
 
                 Spacer(Modifier.height(24.dp))
