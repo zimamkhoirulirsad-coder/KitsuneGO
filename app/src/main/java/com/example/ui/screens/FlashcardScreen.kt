@@ -103,16 +103,28 @@ fun FlashcardScreen(
 ) {
     var selectedMode by remember { mutableIntStateOf(0) } // 0 = Kotoba, 1 = Kanji, 2 = Kilat, 3 = Tulis
     var selectedLevel by remember { mutableStateOf<IrodoriLevel?>(null) }
+    var selectedLessonIds by remember { mutableStateOf(setOf<String>()) }
     var kotobaIndex by remember { mutableIntStateOf(0) }
     var kanjiIndex by remember { mutableIntStateOf(0) }
     var isFlipped by remember { mutableStateOf(false) }
 
     val catalogVersion by IrodoriCatalog.catalogVersion.collectAsStateWithLifecycle()
-    val kotobaList = remember(selectedLevel, catalogVersion) {
+    val availableLessons = remember(selectedLevel, catalogVersion) {
+        if (selectedLevel == null) IrodoriCatalog.lessons else IrodoriCatalog.lessonsForLevel(selectedLevel!!)
+    }
+    val levelKotoba = remember(selectedLevel, catalogVersion) {
         IrodoriCatalog.kotobaForLevel(selectedLevel).ifEmpty { IrodoriCatalog.kotobaCards }
     }
-    val kanjiList = remember(selectedLevel, catalogVersion) {
+    val levelKanji = remember(selectedLevel, catalogVersion) {
         IrodoriCatalog.kanjiForLevel(selectedLevel).ifEmpty { IrodoriCatalog.kanjiCards }
+    }
+    val kotobaList = remember(levelKotoba, selectedLessonIds) {
+        if (selectedLessonIds.isEmpty()) levelKotoba
+        else levelKotoba.filter { it.lessonId in selectedLessonIds }.ifEmpty { levelKotoba }
+    }
+    val kanjiList = remember(levelKanji, selectedLessonIds) {
+        if (selectedLessonIds.isEmpty()) levelKanji
+        else levelKanji.filter { it.lessonId in selectedLessonIds }.ifEmpty { levelKanji }
     }
     val masteredKotoba = kotobaList.count { (cardMastery[it.id]?.masteryLevel ?: 0) >= 2 }
     val masteredKanji = kanjiList.count { (cardMastery[it.id]?.masteryLevel ?: 0) >= 2 }
@@ -186,34 +198,93 @@ fun FlashcardScreen(
                     ) { Text("Tulis", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 }
 
-                if (selectedMode != 3) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedLevel == null,
+                        onClick = {
+                            selectedLevel = null
+                            selectedLessonIds = emptySet()
+                            kotobaIndex = 0
+                            kanjiIndex = 0
+                            isFlipped = false
+                        },
+                        label = { Text("Semua Level") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = ToriiOrangeSoft,
+                            selectedLabelColor = ToriiOrangeDark
+                        )
+                    )
+                    IrodoriLevel.entries.forEach { lvl ->
                         FilterChip(
-                            selected = selectedLevel == null,
-                            onClick = { selectedLevel = null; kotobaIndex = 0; kanjiIndex = 0; isFlipped = false },
-                            label = { Text("Semua Level") },
+                            selected = selectedLevel == lvl,
+                            onClick = {
+                                selectedLevel = lvl
+                                selectedLessonIds = emptySet()
+                                kotobaIndex = 0
+                                kanjiIndex = 0
+                                isFlipped = false
+                            },
+                            label = { Text("${lvl.jpLabel} (${lvl.shortLabel})") },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ToriiOrangeSoft,
                                 selectedLabelColor = ToriiOrangeDark
                             )
                         )
-                        IrodoriLevel.entries.forEach { lvl ->
-                            FilterChip(
-                                selected = selectedLevel == lvl,
-                                onClick = { selectedLevel = lvl; kotobaIndex = 0; kanjiIndex = 0; isFlipped = false },
-                                label = { Text("${lvl.jpLabel} (${lvl.shortLabel})") },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ToriiOrangeSoft,
-                                    selectedLabelColor = ToriiOrangeDark
-                                )
-                            )
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedLessonIds.isEmpty(),
+                        onClick = {
+                            selectedLessonIds = emptySet()
+                            kotobaIndex = 0
+                            kanjiIndex = 0
+                            isFlipped = false
+                        },
+                        label = { Text("Semua Bab") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = SoraBlueSoft,
+                            selectedLabelColor = SoraBlueDark
+                        )
+                    )
+                    availableLessons.forEach { lesson ->
+                        val isSelected = lesson.id in selectedLessonIds
+                        val chipLabel = if (selectedLevel == null) {
+                            "${lesson.levelId.take(2)} ${lesson.numberLabel}"
+                        } else {
+                            lesson.numberLabel
                         }
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedLessonIds = if (isSelected) {
+                                    selectedLessonIds - lesson.id
+                                } else {
+                                    selectedLessonIds + lesson.id
+                                }
+                                kotobaIndex = 0
+                                kanjiIndex = 0
+                                isFlipped = false
+                            },
+                            label = { Text(chipLabel, maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = SoraBlueSoft,
+                                selectedLabelColor = SoraBlueDark
+                            )
+                        )
                     }
                 }
             }
@@ -276,6 +347,7 @@ fun FlashcardScreen(
 
             else -> {
                 WritingPracticeSection(
+                    kanjiPool = kanjiList,
                     onPlayAudio = onPlayAudio,
                     onPracticeCompleted = onWritingPracticeComplete,
                     scrollToTopTrigger = scrollToTopTrigger,

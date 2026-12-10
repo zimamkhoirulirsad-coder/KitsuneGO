@@ -139,6 +139,7 @@ private data class WritingFeedback(
  */
 @Composable
 fun WritingPracticeSection(
+    kanjiPool: List<com.example.data.curriculum.KanjiCard> = IrodoriCatalog.kanjiCards,
     onPlayAudio: (String, Boolean) -> Unit,
     onPracticeCompleted: (charLabel: String, score: Int) -> Unit,
     scrollToTopTrigger: Int,
@@ -157,17 +158,18 @@ fun WritingPracticeSection(
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var feedback by remember { mutableStateOf<WritingFeedback?>(null) }
 
-    val kanjiItems = remember {
-        IrodoriCatalog.kanjiCards.map { card ->
-            val label = if (card.lessonId == "L00") "Kanji Bab 0" else "Kanji ${card.levelId}"
+    val kanjiItems = remember(kanjiPool) {
+        kanjiPool.map { card ->
+            val label = if (card.lessonId == "L00") "Kanji Bab 0" else "Kanji ${card.lessonId}"
+            val strokeInfo = if (card.strokes > 0) " (${card.strokes} goresan — tulis dari atas ke bawah, kiri ke kanan)." else " (tulis dari atas ke bawah, kiri ke kanan)."
             WritingCharItem(
                 id = card.id,
                 scriptLabel = label,
                 character = card.character,
                 reading = "${card.kunyomi} / ${card.onyomi}",
                 meaningId = card.meaningId,
-                targetStrokes = card.strokes,
-                strokeTipId = "Trik ingat: ${card.mnemonicId} (${card.strokes} goresan — tulis dari atas ke bawah, kiri ke kanan).",
+                targetStrokes = card.strokes.coerceAtLeast(3),
+                strokeTipId = "Trik ingat: ${card.mnemonicId}$strokeInfo",
                 audioText = card.sampleWordFurigana
             )
         }
