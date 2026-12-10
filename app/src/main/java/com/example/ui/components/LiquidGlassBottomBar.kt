@@ -1,19 +1,12 @@
 package com.example.ui.components
 
 import android.content.Context
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.RenderEffect
-import android.graphics.Shader
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -22,16 +15,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,31 +43,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -83,11 +64,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.min
+import com.example.ui.components.backdrop.backdrops.LayerBackdrop
+import com.example.ui.components.backdrop.backdrops.layerBackdrop
+import com.example.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import kotlin.math.roundToInt
 
 /**
@@ -95,6 +78,17 @@ import kotlin.math.roundToInt
  * behind the Liquid Glass capsule while keeping their last item fully accessible.
  */
 val LiquidGlassBarContentClearance: Dp = 96.dp
+
+private val PILL_INSET = 4.dp
+private val NAV_BAR_GUTTER = 19.dp
+private val NAV_BAR_LIFT = 6.dp
+private val GESTURE_BAR_FLOOR = 15.dp
+private val TAB_VERTICAL_PADDING = 6.5.dp
+private val TAB_ICON_LABEL_GAP = 1.dp
+private val TAB_ICON_SIZE = 28.dp
+
+internal val floatingBarInsets: WindowInsets
+    @Composable get() = WindowInsets.navigationBars.union(WindowInsets(bottom = GESTURE_BAR_FLOOR))
 
 @Immutable
 data class GlassNavItem(
@@ -104,7 +98,7 @@ data class GlassNavItem(
     val testTag: String
 )
 
-private fun isReducedMotionEnabled(context: Context): Boolean {
+internal fun isReducedMotionEnabled(context: Context): Boolean {
     return try {
         Settings.Global.getFloat(
             context.contentResolver,
@@ -117,47 +111,39 @@ private fun isReducedMotionEnabled(context: Context): Boolean {
 }
 
 /**
- * Wraps the scrollable app content so the Liquid Glass navbar can sample
- * live, real-time pixels underneath the floating capsule via GPU GraphicsLayer.
+ * Wraps the scrollable app content so every [liquidGlass] surface can sample
+ * live, real-time pixels underneath via [LayerBackdrop].
  */
 @Composable
 fun LiquidGlassBackdropSource(
-    backdropLayer: GraphicsLayer,
+    backdrop: LayerBackdrop,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Box(
-        modifier = modifier.drawWithContent {
-            if (size.width >= 1f && size.height >= 1f) {
-                backdropLayer.record {
-                    this@drawWithContent.drawContent()
-                }
-                drawLayer(backdropLayer)
-            } else {
-                drawContent()
-            }
-        }
+        modifier = modifier.layerBackdrop(backdrop)
     ) {
         content()
     }
 }
 
 /**
- * Premium iOS 26 Apple Music / BitChord-inspired Liquid Glass floating bottom navigation bar.
+ * BitChord-parity Liquid Glass floating bottom navigation bar powered by Kyant0/backdrop.
  *
  * Features:
- * - True GPU backdrop blur (18dp) + saturation (1.5x) on API 31+ sampling live scrolling content,
- *   with a crisp translucent fallback on older Android versions.
- * - Independent spring-driven selection pill (dampingRatio = 0.72f, stiffness = 320f) with
- *   horizontal stretch and vertical squash during motion, centered on its own axis.
- * - Equal-width tabs, 28dp icons with 1.08x spring scale, 10sp labels, adaptive black/white contrast.
- * - Swipe-to-scrub tab switching, subtle haptics, active-tab tap to scroll-to-top, and reduced-motion support.
+ * - Real-time GPU backdrop sampling (0.33x resolution scale), 1.5x saturation,
+ *   8dp blur, 24dp/24dp AGSL lens refraction with chromatic aberration & depth effect,
+ *   directional specular rim highlight, and soft drop shadow.
+ * - Travelling [GlassSelectionPill] that lifts off the bar on tap or horizontal drag,
+ *   refracts the navbar's own exported glass surface + tab glyphs + page, and settles
+ *   back into a crisp flat indicator on arrival.
+ * - Exact BitChord geometry (19dp side gutter, 6dp lift, 4dp inner inset, 28dp icons,
+ *   10sp labels, 6.5dp vertical tab padding).
  */
 @Composable
 fun LiquidGlassFloatingBottomBar(
     items: List<GlassNavItem>,
     selectedIndex: Int,
-    backdropLayer: GraphicsLayer,
     onSelectTab: (Int) -> Unit,
     onReselectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -169,351 +155,202 @@ fun LiquidGlassFloatingBottomBar(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
 
-    val supportsRealtimeBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val blurRadiusPx = with(density) { 18.dp.toPx() }
+    val pillShape = remember { RoundedCornerShape(percent = 50) }
+    val barGlass = rememberLayerBackdrop()
+    val tabRowBackdrop = rememberLayerBackdrop()
 
-    val glassRenderEffect = remember(blurRadiusPx, supportsRealtimeBlur) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val blur = RenderEffect.createBlurEffect(
-                blurRadiusPx,
-                blurRadiusPx,
-                Shader.TileMode.CLAMP
-            )
-            val satMatrix = ColorMatrix().apply { setSaturation(1.5f) }
-            val saturate = RenderEffect.createColorFilterEffect(
-                ColorMatrixColorFilter(satMatrix)
-            )
-            RenderEffect.createChainEffect(saturate, blur).asComposeRenderEffect()
-        } else {
-            null
-        }
-    }
+    val contentColor = glassContentColor()
+    val indicatorColor = glassIndicatorColor()
 
-    // Real glass material tokens
-    val glassFillColor = when {
-        darkTheme && supportsRealtimeBlur -> Color(0x66121212)   // rgba(18, 18, 18, 0.40)
-        !darkTheme && supportsRealtimeBlur -> Color(0x66FAFAFA)  // rgba(250, 250, 250, 0.40)
-        darkTheme -> Color(0xDF121212)                           // API < 31 frosted fallback
-        else -> Color(0xE8FAFAFA)                                // API < 31 frosted fallback
-    }
-    val glassOuterBorder = if (darkTheme) {
-        Color.White.copy(alpha = 0.20f)
-    } else {
-        Color.White.copy(alpha = 0.62f)
-    }
-    val glassSubtleDarkRim = if (darkTheme) {
-        Color.Black.copy(alpha = 0.25f)
-    } else {
-        Color.Black.copy(alpha = 0.08f)
-    }
-
-    // Adaptive black/white contrast based on glass luminance
-    val isDarkGlass = glassFillColor.luminance() < 0.45f
-    val activeContentColor by animateColorAsState(
-        targetValue = if (isDarkGlass) Color.White else Color(0xFF0E1015),
-        animationSpec = tween(durationMillis = 180),
-        label = "glass_active_contrast"
-    )
-    val selectedPillFill = if (isDarkGlass) {
-        Color.White.copy(alpha = 0.14f)  // rgba(255, 255, 255, 0.14)
-    } else {
-        Color.Black.copy(alpha = 0.08f)  // rgba(0, 0, 0, 0.08)
-    }
-    val selectedPillTopHighlight = if (isDarkGlass) {
-        Color.White.copy(alpha = 0.22f)
-    } else {
-        Color.White.copy(alpha = 0.55f)
-    }
-
-    val liquidSpring = remember {
-        spring<Float>(
-            dampingRatio = 0.72f,
-            stiffness = 320f
+    val pill = remember(scope, reducedMotion) {
+        GlassPillMotion(
+            initialIndex = selectedIndex,
+            scope = scope,
+            reducedMotion = reducedMotion
         )
     }
 
-    // Geometry measurements in pixels (read in draw/graphicsLayer phase -> zero layout churn)
-    var capsuleRootOffset by remember { mutableStateOf(Offset.Zero) }
-    var trackWidthPx by remember { mutableFloatStateOf(0f) }
-    val itemCount = items.size
-    val tabWidthPx = if (itemCount > 0) trackWidthPx / itemCount.toFloat() else 0f
-
-    val pillX = remember { Animatable(0f) }
-    var isDragging by remember { mutableStateOf(false) }
-    var dragPreviewIndex by remember { mutableIntStateOf(selectedIndex) }
-    var hasInitializedPill by remember { mutableStateOf(false) }
-    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
-    val latestOnSelectTab by rememberUpdatedState(onSelectTab)
-    val latestReducedMotion by rememberUpdatedState(reducedMotion)
-
-    val targetX = if (tabWidthPx > 0f) selectedIndex * tabWidthPx else 0f
-
-    // Sync pill to tab selection with spring physics (or instant snap on first measure / reduced motion)
-    LaunchedEffect(selectedIndex, tabWidthPx, isDragging) {
-        if (tabWidthPx <= 0f || isDragging) return@LaunchedEffect
-        dragPreviewIndex = selectedIndex
-        if (!hasInitializedPill || reducedMotion) {
-            pillX.snapTo(targetX)
-            hasInitializedPill = true
-        } else {
-            pillX.animateTo(targetValue = targetX, animationSpec = liquidSpring)
+    LaunchedEffect(selectedIndex) {
+        if (!pill.isDragging) {
+            pill.animateTo(selectedIndex)
         }
     }
 
-    val activeVisualIndex = if (isDragging) dragPreviewIndex else selectedIndex
+    var rowSize by remember { mutableStateOf(IntSize.Zero) }
+    val itemCount = items.size
+    val tabWidthPx = if (rowSize.width > 0 && itemCount > 0) {
+        rowSize.width.toFloat() / itemCount.toFloat()
+    } else 0f
 
-    // Floating capsule outer positioning: 19dp horizontal margins, 6dp above bottom safe area
+    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+    val latestOnSelectTab by rememberUpdatedState(onSelectTab)
+    val latestTabWidthPx by rememberUpdatedState(tabWidthPx)
+    val latestIsRtl by rememberUpdatedState(isRtl)
+
+    val restSize = remember(tabWidthPx, rowSize.height) {
+        Size(tabWidthPx, rowSize.height.toFloat())
+    }
+    val liftExtraPx = with(density) { 8.dp.toPx() }
+    val liftedSize = remember(restSize, liftExtraPx) {
+        Size(
+            width = (restSize.width + liftExtraPx).coerceAtLeast(1f),
+            height = (restSize.height + liftExtraPx * 0.75f).coerceAtLeast(1f)
+        )
+    }
+
+    val padPx = with(density) { PILL_INSET.toPx() }
+
+    fun pillCenterInRow(pos: Float): Offset {
+        val visualPos = if (isRtl) (itemCount - 1 - pos) else pos
+        val cx = (visualPos + 0.5f) * tabWidthPx
+        val cy = rowSize.height / 2f
+        return Offset(cx, cy)
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 19.dp)
-            .padding(bottom = 6.dp),
+            .windowInsetsPadding(floatingBarInsets)
+            .padding(horizontal = NAV_BAR_GUTTER)
+            .padding(bottom = NAV_BAR_LIFT),
         contentAlignment = Alignment.BottomCenter
     ) {
-        val capsuleHeight = 62.dp
-        val innerPadding = 4.dp
-
         Box(
             modifier = Modifier
                 .widthIn(max = 540.dp)
                 .fillMaxWidth()
-                .height(capsuleHeight)
-                .shadow(
-                    elevation = 18.dp,
-                    shape = CircleShape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.25f),
-                    spotColor = Color.Black.copy(alpha = 0.25f)
+                .liquidGlass(
+                    shape = pillShape,
+                    exportedBackdrop = barGlass,
+                    reducedMotion = reducedMotion
                 )
-                .onGloballyPositioned { coords ->
-                    capsuleRootOffset = coords.positionInRoot()
-                }
-                .clip(CircleShape)
+                .border(LiquidGlassTokens.EdgeWidth, LiquidGlassTokens.EdgeColor, pillShape)
+                .padding(PILL_INSET)
                 .testTag("liquid_glass_bottom_bar")
         ) {
-            // LAYER 1: Real-time blurred & saturated backdrop sampling content behind the capsule
-            if (supportsRealtimeBlur && glassRenderEffect != null) {
-                Box(
+            // Resting flat indicator behind the tab row
+            if (tabWidthPx > 0f && rowSize.height > 0 && (pill.isFlat || !isLensSupported() || reducedMotion)) {
+                FlatSelectionPill(
+                    color = indicatorColor,
                     modifier = Modifier
                         .matchParentSize()
-                        .graphicsLayer {
-                            renderEffect = glassRenderEffect
-                            clip = true
-                            shape = CircleShape
-                        }
-                        .drawBehind {
-                            if (backdropLayer.size.width > 0 && backdropLayer.size.height > 0) {
-                                translate(
-                                    left = -capsuleRootOffset.x,
-                                    top = -capsuleRootOffset.y
-                                ) {
-                                    drawLayer(backdropLayer)
-                                }
+                        .pillPlacement(
+                            center = { pillCenterInRow(pill.position) + Offset(padPx, padPx) },
+                            size = {
+                                if (reducedMotion || isLensSupported()) restSize
+                                else pill.liveSize(restSize, liftedSize)
                             }
-                        }
+                        )
                 )
             }
 
-            // LAYER 2: Translucent glass tint, subtle optical refraction sheen, 1dp border & inset highlights
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val radius = size.height / 2f
-                val corner = CornerRadius(radius, radius)
-
-                // Base translucent glass fill
-                drawRoundRect(
-                    color = glassFillColor,
-                    cornerRadius = corner
-                )
-
-                // Subtle restrained optical top-edge reflection (no metallic/neon glow)
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = if (isDarkGlass) 0.11f else 0.28f),
-                        0.32f to Color.White.copy(alpha = if (isDarkGlass) 0.02f else 0.06f),
-                        1.0f to Color.Transparent
-                    ),
-                    cornerRadius = corner
-                )
-
-                val strokePx = 1.dp.toPx()
-                val insetHalf = strokePx / 2f
-
-                // Outer 1px translucent border
-                drawRoundRect(
-                    color = glassSubtleDarkRim,
-                    topLeft = Offset(insetHalf, insetHalf),
-                    size = Size(size.width - strokePx, size.height - strokePx),
-                    cornerRadius = CornerRadius(radius - insetHalf, radius - insetHalf),
-                    style = Stroke(width = strokePx)
-                )
-                drawRoundRect(
-                    color = glassOuterBorder,
-                    topLeft = Offset(insetHalf, insetHalf),
-                    size = Size(size.width - strokePx, size.height - strokePx),
-                    cornerRadius = CornerRadius(radius - insetHalf, radius - insetHalf),
-                    style = Stroke(width = strokePx)
-                )
-
-                // Inset top highlight: inset 0 1px 0 rgba(255,255,255,0.35)
-                // Inset bottom highlight: inset 0 -1px 0 rgba(255,255,255,0.08)
-                val innerInset = strokePx * 1.5f
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.35f),
-                        0.18f to Color.Transparent,
-                        0.82f to Color.Transparent,
-                        1.0f to Color.White.copy(alpha = 0.08f)
-                    ),
-                    topLeft = Offset(innerInset, innerInset),
-                    size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
-                    cornerRadius = CornerRadius(radius - innerInset, radius - innerInset),
-                    style = Stroke(width = strokePx)
-                )
-            }
-
-            // LAYER 3: Inner track (4dp inner padding) containing independent liquid pill + equal-width tabs
-            Box(
+            // Tab row recorded into tabRowBackdrop so the lifted GlassSelectionPill refracts it
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .onSizeChanged { size ->
-                        trackWidthPx = size.width.toFloat()
-                    }
-                    .pointerInput(itemCount, tabWidthPx) {
-                        if (itemCount <= 1 || tabWidthPx <= 0f) return@pointerInput
+                    .fillMaxWidth()
+                    .then(
+                        if (isLensSupported() && !reducedMotion) {
+                            Modifier.layerBackdrop(tabRowBackdrop)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .onSizeChanged { rowSize = it }
+                    .pointerInput(itemCount) {
+                        if (itemCount <= 1) return@pointerInput
+                        var totalDrag = 0f
+                        var dragStartIndex = latestSelectedIndex
+                        var direction = 1f
+                        var step = 0f
+                        var holding = false
+                        var lastHapticTab = latestSelectedIndex
+
                         detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                isDragging = true
-                                val clamped = (offset.x - tabWidthPx / 2f)
-                                    .coerceIn(0f, (itemCount - 1) * tabWidthPx)
-                                scope.launch { pillX.snapTo(clamped) }
-                                dragPreviewIndex = (offset.x / tabWidthPx)
-                                    .toInt()
-                                    .coerceIn(0, itemCount - 1)
-                            },
-                            onHorizontalDrag = { change, dragAmount ->
-                                change.consume()
-                                val maxX = (itemCount - 1) * tabWidthPx
-                                val nextX = (pillX.value + dragAmount).coerceIn(0f, maxX)
-                                scope.launch { pillX.snapTo(nextX) }
-                                val hoveredIndex = ((nextX + tabWidthPx / 2f) / tabWidthPx)
-                                    .toInt()
-                                    .coerceIn(0, itemCount - 1)
-                                if (hoveredIndex != dragPreviewIndex) {
-                                    dragPreviewIndex = hoveredIndex
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                }
-                            },
-                            onDragEnd = {
-                                val finalIndex = (pillX.value / tabWidthPx)
-                                    .roundToInt()
-                                    .coerceIn(0, itemCount - 1)
-                                isDragging = false
-                                if (finalIndex != latestSelectedIndex) {
-                                    latestOnSelectTab(finalIndex)
-                                } else {
-                                    scope.launch {
-                                        if (latestReducedMotion) {
-                                            pillX.snapTo(finalIndex * tabWidthPx)
-                                        } else {
-                                            pillX.animateTo(finalIndex * tabWidthPx, liquidSpring)
-                                        }
-                                    }
-                                }
+                            onDragStart = {
+                                step = latestTabWidthPx
+                                holding = step > 0f
+                                if (!holding) return@detectHorizontalDragGestures
+                                direction = if (latestIsRtl) -1f else 1f
+                                totalDrag = 0f
+                                dragStartIndex = latestSelectedIndex
+                                lastHapticTab = latestSelectedIndex
+                                pill.startDrag()
                             },
                             onDragCancel = {
-                                isDragging = false
-                                scope.launch {
-                                    if (latestReducedMotion) {
-                                        pillX.snapTo(latestSelectedIndex * tabWidthPx)
-                                    } else {
-                                        pillX.animateTo(latestSelectedIndex * tabWidthPx, liquidSpring)
-                                    }
-                                }
-                            }
-                        )
-                    }
-            ) {
-                // Independent selection pill behind active tab (GPU transform-only)
-                if (tabWidthPx > 0f) {
-                    val pillWidthDp = with(density) { tabWidthPx.toDp() }
-                    Box(
-                        modifier = Modifier
-                            .width(pillWidthDp)
-                            .fillMaxHeight()
-                            .graphicsLayer {
-                                val currentX = pillX.value
-                                val activeTargetX = if (isDragging) {
-                                    dragPreviewIndex * tabWidthPx
-                                } else {
-                                    selectedIndex * tabWidthPx
-                                }
-                                val lag = if (reducedMotion || tabWidthPx <= 0f) {
-                                    0f
-                                } else {
-                                    min(abs(activeTargetX - currentX) / tabWidthPx, 1f)
-                                }
-                                translationX = currentX
-                                scaleX = 1f + lag * 0.16f
-                                scaleY = 1f - lag * 0.16f * 0.5f
-                                transformOrigin = TransformOrigin.Center
-                            }
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val r = size.height / 2f
-                            val corner = CornerRadius(r, r)
-                            drawRoundRect(
-                                color = selectedPillFill,
-                                cornerRadius = corner
-                            )
-                            val strokePx = 1.dp.toPx()
-                            val half = strokePx / 2f
-                            // Subtle inset top highlight on the selection pill
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to selectedPillTopHighlight,
-                                    0.35f to Color.Transparent,
-                                    1.0f to Color.White.copy(alpha = if (isDarkGlass) 0.04f else 0.10f)
-                                ),
-                                topLeft = Offset(half, half),
-                                size = Size(size.width - strokePx, size.height - strokePx),
-                                cornerRadius = CornerRadius(r - half, r - half),
-                                style = Stroke(width = strokePx)
-                            )
-                        }
-                    }
-                }
-
-                // Equal-width tab items row
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    items.forEachIndexed { index, item ->
-                        val isSelected = index == activeVisualIndex
-                        GlassTabButton(
-                            item = item,
-                            isSelected = isSelected,
-                            activeColor = activeContentColor,
-                            reducedMotion = reducedMotion,
-                            onTap = {
-                                if (index == selectedIndex) {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onReselectTab(index)
-                                } else {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectTab(index)
+                                if (holding) pill.release(latestSelectedIndex)
+                                holding = false
+                            },
+                            onDragEnd = {
+                                if (!holding) return@detectHorizontalDragGestures
+                                holding = false
+                                val absoluteFloat = (dragStartIndex + totalDrag / step)
+                                    .coerceIn(0f, (itemCount - 1).toFloat())
+                                val newIndex = absoluteFloat.roundToInt()
+                                pill.release(newIndex)
+                                if (newIndex != latestSelectedIndex) {
+                                    latestOnSelectTab(newIndex)
                                 }
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                            onHorizontalDrag = { change, dragAmount ->
+                                if (!holding) return@detectHorizontalDragGestures
+                                change.consume()
+                                totalDrag += dragAmount * direction
+                                val absoluteFloat = (dragStartIndex + totalDrag / step)
+                                    .coerceIn(0f, (itemCount - 1).toFloat())
+                                pill.dragTo(absoluteFloat)
+                                val approxTab = absoluteFloat.roundToInt()
+                                if (approxTab != lastHapticTab) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    lastHapticTab = approxTab
+                                }
+                            }
                         )
-                    }
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val activeVisualIndex = if (pill.isDragging) {
+                    pill.position.roundToInt().coerceIn(0, itemCount - 1)
+                } else {
+                    selectedIndex
                 }
+
+                items.forEachIndexed { index, item ->
+                    val isSelected = index == activeVisualIndex
+                    GlassTabButton(
+                        item = item,
+                        isSelected = isSelected,
+                        activeColor = contentColor,
+                        reducedMotion = reducedMotion,
+                        onTap = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (index == selectedIndex) {
+                                onReselectTab(index)
+                            } else {
+                                onSelectTab(index)
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Lifted refractive glass lens pill during motion/drag (API 33+)
+            if (tabWidthPx > 0f && rowSize.height > 0 && isLensSupported() && !reducedMotion && !pill.isFlat) {
+                GlassSelectionPill(
+                    motion = pill,
+                    fillColor = indicatorColor,
+                    barGlass = barGlass,
+                    tabRow = tabRowBackdrop,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .pillPlacement(
+                            center = { pillCenterInRow(pill.position) + Offset(padPx, padPx) },
+                            size = { pill.liveSize(restSize, liftedSize) }
+                        )
+                )
             }
         }
     }
@@ -530,18 +367,14 @@ private fun GlassTabButton(
 ) {
     val iconScale by animateFloatAsState(
         targetValue = if (isSelected) 1.08f else 1.0f,
-        animationSpec = if (reducedMotion) {
-            snap()
-        } else {
-            spring(dampingRatio = 0.72f, stiffness = 320f)
-        },
+        animationSpec = if (reducedMotion) snap() else GlassPillSpring,
         label = "glass_icon_scale_${item.label}"
     )
 
-    val itemAlpha by animateFloatAsState(
-        targetValue = if (isSelected) 1.0f else 0.65f,
-        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 160),
-        label = "glass_item_alpha_${item.label}"
+    val tint by animateColorAsState(
+        targetValue = if (isSelected) activeColor else activeColor.copy(alpha = 0.65f),
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200),
+        label = "glass_tab_tint_${item.label}"
     )
 
     val latestOnTap by rememberUpdatedState(onTap)
@@ -557,6 +390,7 @@ private fun GlassTabButton(
             .pointerInput(item.testTag) {
                 detectTapGestures(onTap = { latestOnTap() })
             }
+            .padding(vertical = TAB_VERTICAL_PADDING)
             .testTag(item.testTag),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -564,30 +398,26 @@ private fun GlassTabButton(
         Icon(
             imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
             contentDescription = null,
-            tint = activeColor,
+            tint = tint,
             modifier = Modifier
-                .size(28.dp)
+                .size(TAB_ICON_SIZE)
                 .graphicsLayer {
                     scaleX = iconScale
                     scaleY = iconScale
-                    alpha = itemAlpha
                 }
         )
-        Spacer(Modifier.height(1.dp))
+        Spacer(Modifier.height(TAB_ICON_LABEL_GAP))
         Text(
             text = item.label,
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 10.sp,
                 lineHeight = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.1.sp
+                letterSpacing = 0.5.sp
             ),
-            color = activeColor,
+            color = tint,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.graphicsLayer {
-                alpha = itemAlpha
-            }
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

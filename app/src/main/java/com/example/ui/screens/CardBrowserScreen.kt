@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -66,6 +67,8 @@ import com.example.data.anki.CardSrsState
 import com.example.data.anki.DeckCategory
 import com.example.data.anki.FlashcardItem
 import com.example.ui.components.LiquidGlassBarContentClearance
+import com.example.ui.components.lightweightLiquidGlass
+import com.example.ui.components.liquidGlassRim
 import com.example.ui.theme.FujiIndigo
 import com.example.ui.theme.MatchaGreen
 import com.example.ui.theme.SakuraCoral
@@ -194,6 +197,7 @@ fun CardBrowserScreen(
                     modifier = Modifier
                         .height(44.dp)
                         .clip(RoundedCornerShape(14.dp))
+                        .liquidGlassRim(RoundedCornerShape(14.dp))
                         .clickable { showAddCardSheet = true }
                         .testTag("browser_add_card_button")
                 ) {
@@ -212,7 +216,8 @@ fun CardBrowserScreen(
                 }
             }
 
-            // Instant Search Input
+            // Instant Search Input with lightweight Liquid Glass pill surface
+            val searchShape = remember { RoundedCornerShape(18.dp) }
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -226,10 +231,20 @@ fun CardBrowserScreen(
                     }
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(16.dp),
+                shape = searchShape,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                    focusedBorderColor = ToriiOrange.copy(alpha = 0.65f),
+                    unfocusedBorderColor = Color.Transparent
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = metrics.horizontalPadding)
+                    .lightweightLiquidGlass(
+                        shape = searchShape,
+                        fallbackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    )
                     .testTag("browser_search_input")
             )
 

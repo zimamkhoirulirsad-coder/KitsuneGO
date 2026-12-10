@@ -33,6 +33,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,7 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -67,7 +68,9 @@ import com.example.ui.components.GlassNavItem
 import com.example.ui.components.LiquidGlassBackdropSource
 import com.example.ui.components.LiquidGlassBarContentClearance
 import com.example.ui.components.LiquidGlassFloatingBottomBar
+import com.example.ui.components.LocalAppBackdrop
 import com.example.ui.components.Tactile3DButton
+import com.example.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import com.example.ui.screens.AnkiPracticeScreen
 import com.example.ui.screens.AnkiStatsProfileScreen
 import com.example.ui.screens.AnkiStudySessionScreen
@@ -216,7 +219,14 @@ private fun KitsuneAnkiShell(
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val backdropLayer = rememberGraphicsLayer()
+    val windowBackground = MaterialTheme.colorScheme.background
+    val paintBackdrop: ContentDrawScope.() -> Unit = remember(windowBackground) {
+        {
+            drawRect(windowBackground)
+            drawContent()
+        }
+    }
+    val appBackdrop = rememberLayerBackdrop(onDraw = paintBackdrop)
 
     val factory = remember(sessionKey, isGuest, context, assistPrefs) {
         viewModelFactory {
@@ -282,13 +292,14 @@ private fun KitsuneAnkiShell(
         return
     }
 
+    CompositionLocalProvider(LocalAppBackdrop provides appBackdrop) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
         LiquidGlassBackdropSource(
-            backdropLayer = backdropLayer,
+            backdrop = appBackdrop,
             modifier = Modifier.fillMaxSize()
         ) {
             when (val state = uiState) {
@@ -473,7 +484,6 @@ private fun KitsuneAnkiShell(
         LiquidGlassFloatingBottomBar(
             items = ankiTabs,
             selectedIndex = selectedTabIndex,
-            backdropLayer = backdropLayer,
             onSelectTab = { index -> selectedTabIndex = index },
             onReselectTab = { index ->
                 if (index in scrollToTopTicks.indices) {
@@ -483,5 +493,6 @@ private fun KitsuneAnkiShell(
             darkTheme = isDarkTheme,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+    }
     }
 }

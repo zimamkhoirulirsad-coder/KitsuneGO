@@ -79,6 +79,8 @@ import com.example.data.anki.DeckDueCounts
 import com.example.data.anki.FlashcardDeck
 import com.example.ui.components.LiquidGlassBarContentClearance
 import com.example.ui.components.Tactile3DButton
+import com.example.ui.components.lightweightLiquidGlass
+import com.example.ui.components.liquidGlassRim
 import com.example.ui.theme.FujiIndigo
 import com.example.ui.theme.FujiIndigoDark
 import com.example.ui.theme.KobanGold
@@ -210,10 +212,13 @@ fun DeckHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Streak badge
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = ToriiOrange.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, ToriiOrange.copy(alpha = 0.4f))
+                        Box(
+                            modifier = Modifier
+                                .lightweightLiquidGlass(
+                                    shape = CircleShape,
+                                    fallbackColor = ToriiOrange.copy(alpha = 0.14f),
+                                    tintOverride = ToriiOrange.copy(alpha = 0.14f)
+                                )
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -235,24 +240,23 @@ fun DeckHomeScreen(
                         }
 
                         // Dark/Light Theme Toggle
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        Box(
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onToggleTheme)
-                                .testTag("home_theme_toggle")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                    contentDescription = if (isDarkTheme) "Mode Terang" else "Mode Gelap",
-                                    tint = if (isDarkTheme) KobanGold else FujiIndigo,
-                                    modifier = Modifier.size(20.dp)
+                                .lightweightLiquidGlass(
+                                    shape = CircleShape,
+                                    fallbackColor = MaterialTheme.colorScheme.surface
                                 )
-                            }
+                                .clickable(onClick = onToggleTheme)
+                                .testTag("home_theme_toggle"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = if (isDarkTheme) "Mode Terang" else "Mode Gelap",
+                                tint = if (isDarkTheme) KobanGold else FujiIndigo,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
 
                         // Create Deck button
@@ -262,6 +266,7 @@ fun DeckHomeScreen(
                             modifier = Modifier
                                 .height(44.dp)
                                 .clip(RoundedCornerShape(14.dp))
+                                .liquidGlassRim(RoundedCornerShape(14.dp))
                                 .clickable { showCreateDeckDialog = true }
                                 .testTag("create_deck_button")
                         ) {
