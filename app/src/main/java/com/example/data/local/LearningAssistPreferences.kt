@@ -103,7 +103,15 @@ class LearningAssistPreferences(context: Context) {
     }
 
     private fun loadNativeAudioBaseUrl(): String =
-        prefs.getString(KEY_NATIVE_AUDIO_BASE_URL, "")?.trim().orEmpty()
+        prefs.getString(KEY_NATIVE_AUDIO_BASE_URL, DEFAULT_NATIVE_AUDIO_BASE_URL)
+            ?.trim()
+            ?.ifBlank { DEFAULT_NATIVE_AUDIO_BASE_URL }
+            ?: DEFAULT_NATIVE_AUDIO_BASE_URL
+
+    companion object {
+        private const val DEFAULT_NATIVE_AUDIO_BASE_URL =
+            "https://github.com/zimamkhoirulirsad-coder/KitsuneGO/releases/download/irodori-audio-v1"
+    }
 
     fun saveNativeAudioBaseUrl(url: String) {
         val cleaned = url.trim().trimEnd('/')

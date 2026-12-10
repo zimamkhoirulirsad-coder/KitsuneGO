@@ -552,69 +552,6 @@ fun ProfileScreen(
             }
 
             // Native Irodori Audio Cloud URL & Cache Card
-            TactileCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.CloudQueue,
-                        contentDescription = null,
-                        tint = SoraBlue,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Audio Native Irodori & Cache",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Opsional: tempel URL folder MP3 Irodori (Cloudflare R2 / GitHub Releases / Firebase Storage) agar aplikasi memutar & menyimpan cache audio native per bab tanpa memperbesar APK.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = audioUrlDraft,
-                    onValueChange = { audioUrlDraft = it },
-                    placeholder = { Text("https://cdn.contoh.com/irodori-audio") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("native_audio_url_input")
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { onSaveNativeAudioUrl(audioUrlDraft) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("save_native_audio_url_button")
-                    ) {
-                        Text("Simpan URL")
-                    }
-                    OutlinedButton(
-                        onClick = onClearAudioCache,
-                        modifier = Modifier.testTag("clear_audio_cache_button")
-                    ) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Bersihkan")
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Cache offline saat ini: $cachedAudioSummary",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
             // Recent Kaiwa History
             if (kaiwaLogs.isNotEmpty()) {
                 TactileCard {
