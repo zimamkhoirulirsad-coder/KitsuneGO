@@ -22,9 +22,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -66,7 +69,7 @@ import com.example.data.anki.CardSrsProgress
 import com.example.data.anki.CardSrsState
 import com.example.data.anki.DeckCategory
 import com.example.data.anki.FlashcardItem
-import com.example.ui.components.LiquidGlassBarContentClearance
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.lightweightLiquidGlass
 import com.example.ui.components.liquidGlassRim
 import com.example.ui.theme.FujiIndigo
@@ -76,6 +79,9 @@ import com.example.ui.theme.SoraBlue
 import com.example.ui.theme.ToriiOrange
 import com.example.ui.theme.computeResponsiveMetrics
 import com.example.ui.viewmodel.AnkiDashboardData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private enum class BrowserSrsFilter(val label: String) {
     ALL("Semua"),
@@ -107,10 +113,11 @@ fun CardBrowserScreen(
     onDeleteCustomCard: (cardId: String) -> Unit,
     onResetCardSrs: (cardId: String) -> Unit,
     scrollToTopTrigger: Int,
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = LocalBottomBarClearance.current
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
     }
@@ -126,33 +133,35 @@ fun CardBrowserScreen(
         data.decks.associate { it.id to it.title }
     }
 
-    val filteredCards = remember(data.allCards, data.srsProgress, query, selectedDeckId, srsFilter) {
-        val q = query.trim().lowercase()
-        data.allCards.filter { card ->
-            val deckOk = selectedDeckId == null || card.deckId == selectedDeckId
-            if (!deckOk) return@filter false
-
-            val progress = data.srsProgress[card.id]
-            val state = progress?.state ?: CardSrsState.NEW
-            val srsOk = when (srsFilter) {
-                BrowserSrsFilter.ALL -> true
-                BrowserSrsFilter.NEW -> state == CardSrsState.NEW
-                BrowserSrsFilter.LEARNING -> state == CardSrsState.LEARNING
-                BrowserSrsFilter.REVIEW -> state == CardSrsState.REVIEW
-                BrowserSrsFilter.MASTERED -> state == CardSrsState.MASTERED
-                BrowserSrsFilter.CUSTOM -> card.isCustom
-            }
-            if (!srsOk) return@filter false
-
-            if (q.isEmpty()) true
-            else {
-                card.front.lowercase().contains(q) ||
-                    card.reading.lowercase().contains(q) ||
-                    card.romaji.lowercase().contains(q) ||
-                    card.meaningId.lowercase().contains(q) ||
-                    card.onyomi.lowercase().contains(q) ||
-                    card.kunyomi.lowercase().contains(q) ||
-                    card.tag.lowercase().contains(q)
+    // Off-main-thread debounced filtering for buttery-smooth typing across 1,198+ cards
+    var filteredCards by remember { mutableStateOf(data.allCards) }
+    LaunchedEffect(data.allCards, data.srsProgress, query, selectedDeckId, srsFilter) {
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) {
+            delay(70L)
+        }
+        val basePool = if (selectedDeckId != null) {
+            data.cardsByDeck[selectedDeckId].orEmpty()
+        } else {
+            data.allCards
+        }
+        filteredCards = withContext(Dispatchers.Default) {
+            if (trimmed.isEmpty() && srsFilter == BrowserSrsFilter.ALL) {
+                basePool
+            } else {
+                basePool.filter { card ->
+                    val state = data.srsProgress[card.id]?.state ?: CardSrsState.NEW
+                    val srsOk = when (srsFilter) {
+                        BrowserSrsFilter.ALL -> true
+                        BrowserSrsFilter.NEW -> state == CardSrsState.NEW
+                        BrowserSrsFilter.LEARNING -> state == CardSrsState.LEARNING
+                        BrowserSrsFilter.REVIEW -> state == CardSrsState.REVIEW
+                        BrowserSrsFilter.MASTERED -> state == CardSrsState.MASTERED
+                        BrowserSrsFilter.CUSTOM -> card.isCustom
+                    }
+                    if (!srsOk) return@filter false
+                    if (trimmed.isEmpty()) true else card.matchesQuery(trimmed)
+                }
             }
         }
     }
@@ -163,7 +172,12 @@ fun CardBrowserScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+        val screenWidth = maxWidth
+        val metrics = computeResponsiveMetrics(screenWidth, maxHeight)
+        val useTwoColumns = screenWidth >= 680.dp
+        val chunkedRows = remember(filteredCards, useTwoColumns) {
+            if (useTwoColumns) filteredCards.chunked(2) else emptyList()
+        }
 
         Column(
             modifier = Modifier
@@ -250,20 +264,20 @@ fun CardBrowserScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Deck filter chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = metrics.horizontalPadding),
+            // Lazy Deck filter chips (avoids eagerly composing all 25 chips on frame 1)
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                FilterChip(
-                    selected = selectedDeckId == null,
-                    onClick = { selectedDeckId = null },
-                    label = { Text("Semua Deck") }
-                )
-                data.decks.forEach { deck ->
+                item(key = "deck_filter_all") {
+                    FilterChip(
+                        selected = selectedDeckId == null,
+                        onClick = { selectedDeckId = null },
+                        label = { Text("Semua Deck") }
+                    )
+                }
+                items(data.decks, key = { it.id }) { deck ->
                     FilterChip(
                         selected = selectedDeckId == deck.id,
                         onClick = { selectedDeckId = if (selectedDeckId == deck.id) null else deck.id },
@@ -316,19 +330,47 @@ fun CardBrowserScreen(
                         start = metrics.horizontalPadding,
                         end = metrics.horizontalPadding,
                         top = 4.dp,
-                        bottom = LiquidGlassBarContentClearance + navBarBottom + 20.dp
+                        bottom = bottomClearance + navBarBottom + 16.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(filteredCards, key = { it.id }) { card ->
-                        val progress = data.srsProgress[card.id]
-                        BrowserCardRow(
-                            card = card,
-                            deckTitle = deckTitleMap[card.deckId].orEmpty(),
-                            progress = progress,
-                            onClick = { inspectedCard = card }
-                        )
+                    if (useTwoColumns) {
+                        items(
+                            items = chunkedRows,
+                            key = { pair -> pair.joinToString("_") { it.id } },
+                            contentType = { "browser_card_pair" }
+                        ) { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                pair.forEach { card ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        BrowserCardRow(
+                                            card = card,
+                                            deckTitle = deckTitleMap[card.deckId].orEmpty(),
+                                            progress = data.srsProgress[card.id],
+                                            onClick = { inspectedCard = card }
+                                        )
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        items(
+                            items = filteredCards,
+                            key = { it.id },
+                            contentType = { "browser_card" }
+                        ) { card ->
+                            BrowserCardRow(
+                                card = card,
+                                deckTitle = deckTitleMap[card.deckId].orEmpty(),
+                                progress = data.srsProgress[card.id],
+                                onClick = { inspectedCard = card }
+                            )
+                        }
                     }
                 }
             }
@@ -516,6 +558,7 @@ private fun CardDetailSheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {

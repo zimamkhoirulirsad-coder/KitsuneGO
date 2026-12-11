@@ -19,7 +19,8 @@ data class ResponsiveMetrics(
     val contentMaxWidth: Dp,
     val gridColumns: Int,
     val isShortHeight: Boolean,
-    val isWide: Boolean
+    val isWide: Boolean,
+    val useNavigationRail: Boolean
 )
 
 fun computeResponsiveMetrics(maxWidth: Dp, maxHeight: Dp): ResponsiveMetrics {
@@ -37,20 +38,24 @@ fun computeResponsiveMetrics(maxWidth: Dp, maxHeight: Dp): ResponsiveMetrics {
     }
     val contentMaxWidth = when (widthClass) {
         DeviceWidthClass.NARROW, DeviceWidthClass.COMPACT -> 600.dp
-        DeviceWidthClass.MEDIUM -> 760.dp
-        DeviceWidthClass.EXPANDED -> 960.dp
+        DeviceWidthClass.MEDIUM -> 820.dp
+        DeviceWidthClass.EXPANDED -> 1120.dp
     }
     val gridColumns = when (widthClass) {
         DeviceWidthClass.NARROW, DeviceWidthClass.COMPACT -> 1
         DeviceWidthClass.MEDIUM -> 2
         DeviceWidthClass.EXPANDED -> 3
     }
+    val isShortHeight = maxHeight < 500.dp
+    val useNavigationRail = widthClass == DeviceWidthClass.EXPANDED ||
+        (maxWidth >= 600.dp && isShortHeight)
     return ResponsiveMetrics(
         widthClass = widthClass,
         horizontalPadding = horizontalPadding,
         contentMaxWidth = contentMaxWidth,
         gridColumns = gridColumns,
-        isShortHeight = maxHeight < 500.dp,
-        isWide = widthClass == DeviceWidthClass.MEDIUM || widthClass == DeviceWidthClass.EXPANDED
+        isShortHeight = isShortHeight,
+        isWide = widthClass == DeviceWidthClass.MEDIUM || widthClass == DeviceWidthClass.EXPANDED,
+        useNavigationRail = useNavigationRail
     )
 }

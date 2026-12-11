@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import android.app.ActivityManager
+import android.content.Context
 import android.os.Build
+import android.os.PowerManager
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,11 +17,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.backdrop.Backdrop
-import com.example.ui.components.backdrop.backdrops.EmptyBackdrop
 import com.example.ui.components.backdrop.backdrops.LayerBackdrop
+import com.example.ui.components.backdrop.backdrops.emptyBackdrop
 import com.example.ui.components.backdrop.drawBackdrop
 import com.example.ui.components.backdrop.effects.blur
 import com.example.ui.components.backdrop.effects.colorControls
@@ -32,7 +36,7 @@ import com.example.ui.components.backdrop.shadow.Shadow
  * Shared real-time backdrop source (the scrollable app content) that all
  * Liquid Glass surfaces sample from.
  */
-val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { EmptyBackdrop }
+val LocalAppBackdrop = staticCompositionLocalOf<Backdrop> { emptyBackdrop() }
 
 /**
  * Optional exported glass surface layer (blurred + refracted + tinted bar
@@ -55,6 +59,23 @@ fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
 @ChecksSdkIntAtLeast(api = Build.VERSION_CODES.TIRAMISU)
 fun isLensSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
     sdkInt >= Build.VERSION_CODES.TIRAMISU
+
+/**
+ * Automatically disables heavy offscreen RenderEffect/AGSL passes on low-RAM devices
+ * or while Android Battery Saver is active so every device maintains smooth 60+ fps.
+ */
+fun shouldUseRealtimeGlass(context: Context): Boolean {
+    if (!isGlassSupported()) return false
+    return try {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am?.isLowRamDevice == true) return false
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm?.isPowerSaveMode == true) return false
+        true
+    } catch (_: Exception) {
+        true
+    }
+}
 
 /** BitChord / Apple-matched Liquid Glass optical baseline parameters */
 internal object LiquidGlassTokens {
@@ -120,10 +141,14 @@ fun Modifier.liquidGlass(
     exportedBackdrop: LayerBackdrop? = LocalGlassExport.current,
     reducedMotion: Boolean = false
 ): Modifier {
+    val context = LocalContext.current
+    val realtimeGlassEnabled = remember(context, reducedMotion) {
+        !reducedMotion && shouldUseRealtimeGlass(context)
+    }
     val isLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
     val themeTint = if (isLight) LiquidGlassTokens.LightTint else LiquidGlassTokens.DarkTint
 
-    if (!isGlassSupported()) {
+    if (!realtimeGlassEnabled) {
         val fallbackAlpha = if (isLight) 0.92f else 0.88f
         val fallbackColor = surfaceTint ?: themeTint.copy(alpha = fallbackAlpha)
         return this

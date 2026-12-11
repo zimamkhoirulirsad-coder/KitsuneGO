@@ -15,14 +15,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -77,7 +83,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.anki.DeckCategory
 import com.example.data.anki.FlashcardDeck
 import com.example.data.anki.FlashcardItem
-import com.example.ui.components.LiquidGlassBarContentClearance
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.TactileCard
 import com.example.ui.theme.KobanGold
@@ -98,10 +104,11 @@ fun AnkiPracticeScreen(
     data: AnkiDashboardData,
     onPracticeReward: (xp: Int, gems: Int, message: String) -> Unit,
     scrollToTopTrigger: Int,
+    scrollState: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier
 ) {
-    val scrollState = rememberScrollState()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = LocalBottomBarClearance.current
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) scrollState.animateScrollTo(0)
     }
@@ -124,6 +131,7 @@ fun AnkiPracticeScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+        val isNarrow = maxWidth < 360.dp
 
         Column(
             modifier = Modifier
@@ -134,7 +142,7 @@ fun AnkiPracticeScreen(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
                     top = 12.dp,
-                    bottom = LiquidGlassBarContentClearance + navBarBottom + 20.dp
+                    bottom = bottomClearance + navBarBottom + 16.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -156,7 +164,7 @@ fun AnkiPracticeScreen(
                     selected = selectedMode == 0,
                     onClick = { selectedMode = 0 },
                     shape = SegmentedButtonDefaults.itemShape(0, 3),
-                    icon = { Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    icon = if (isNarrow) ({}) else ({ Icon(Icons.Filled.Quiz, contentDescription = null, modifier = Modifier.size(16.dp)) }),
                     modifier = Modifier.testTag("practice_tab_quiz")
                 ) {
                     Text("Kuis", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -165,7 +173,7 @@ fun AnkiPracticeScreen(
                     selected = selectedMode == 1,
                     onClick = { selectedMode = 1 },
                     shape = SegmentedButtonDefaults.itemShape(1, 3),
-                    icon = { Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    icon = if (isNarrow) ({}) else ({ Icon(Icons.Filled.GridView, contentDescription = null, modifier = Modifier.size(16.dp)) }),
                     modifier = Modifier.testTag("practice_tab_match")
                 ) {
                     Text("Cocokkan", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -174,7 +182,7 @@ fun AnkiPracticeScreen(
                     selected = selectedMode == 2,
                     onClick = { selectedMode = 2 },
                     shape = SegmentedButtonDefaults.itemShape(2, 3),
-                    icon = { Icon(Icons.Filled.Brush, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    icon = if (isNarrow) ({}) else ({ Icon(Icons.Filled.Brush, contentDescription = null, modifier = Modifier.size(16.dp)) }),
                     modifier = Modifier.testTag("practice_tab_write")
                 ) {
                     Text("Tulis", maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -226,13 +234,11 @@ private fun DeckSelectorStrip(
     selectedDeckId: String,
     onSelect: (String) -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        decks.forEach { deck ->
+        items(decks, key = { it.id }) { deck ->
             FilterChip(
                 selected = deck.id == selectedDeckId,
                 onClick = { onSelect(deck.id) },
@@ -664,8 +670,11 @@ private fun KanaKanjiWriteCanvasPanel(
     val item = pool.getOrNull(charIndex.coerceIn(0, (pool.size - 1).coerceAtLeast(0))) ?: return
 
     var showGuide by remember { mutableStateOf(true) }
-    val strokes = remember(item.id) { mutableStateListOf<List<Offset>>() }
-    var currentStroke by remember(item.id) { mutableStateOf<List<Offset>>(emptyList()) }
+    // Cached Path objects avoid recreating Path & copying point lists on every 120Hz touch sample
+    val completedPaths = remember(item.id) { mutableStateListOf<Path>() }
+    var activePath by remember(item.id) { mutableStateOf<Path?>(null) }
+    var activePointCount by remember(item.id) { mutableIntStateOf(0) }
+    var drawTick by remember(item.id) { mutableIntStateOf(0) }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
@@ -683,21 +692,19 @@ private fun KanaKanjiWriteCanvasPanel(
             }
         }
 
-        // Character selector strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+        // Lazy character selector strip (smooth even for 60+ kanji)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            pool.forEachIndexed { idx, c ->
+            itemsIndexed(pool, key = { _, c -> c.id }) { idx, c ->
                 val selected = idx == charIndex
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (selected) ToriiOrange else MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.2.dp, if (selected) ToriiOrangeDark else MaterialTheme.colorScheme.outline),
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { charIndex = idx }
                 ) {
@@ -751,7 +758,7 @@ private fun KanaKanjiWriteCanvasPanel(
                         color = SoraBlue.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = "${strokes.size}/${item.strokes} goresan",
+                            text = "${completedPaths.size}/${item.strokes} goresan",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = SoraBlueDark,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -761,64 +768,83 @@ private fun KanaKanjiWriteCanvasPanel(
             }
         }
 
-        // Calligraphy Writing Canvas
+        // Calligraphy Writing Canvas (bounded cleanly on tablets & landscape phones)
         val inkColor = MaterialTheme.colorScheme.onSurface
         val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(2.dp, ToriiOrange.copy(alpha = 0.45f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1.15f)
+        val strokeStyle = remember { Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round) }
+
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (showGuide) {
-                    Text(
-                        text = item.front,
-                        fontSize = 180.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.11f),
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(item.id) {
-                            detectDragGestures(
-                                onDragStart = { offset ->
-                                    currentStroke = listOf(offset)
-                                },
-                                onDrag = { change, _ ->
-                                    change.consume()
-                                    currentStroke = currentStroke + change.position
-                                },
-                                onDragEnd = {
-                                    if (currentStroke.size >= 2) {
-                                        strokes.add(currentStroke)
-                                    }
-                                    currentStroke = emptyList()
-                                }
-                            )
-                        }
-                ) {
-                    // Crosshair guides
-                    drawLine(gridColor, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), strokeWidth = 2f)
-                    drawLine(gridColor, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 2f)
-
-                    val strokeStyle = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    fun drawPoints(pts: List<Offset>) {
-                        if (pts.size < 2) return
-                        val path = Path().apply {
-                            moveTo(pts.first().x, pts.first().y)
-                            for (i in 1 until pts.size) lineTo(pts[i].x, pts[i].y)
-                        }
-                        drawPath(path, color = inkColor, style = strokeStyle)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(2.dp, ToriiOrange.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .aspectRatio(1.1f)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (showGuide) {
+                        Text(
+                            text = item.front,
+                            fontSize = 160.sp,
+                            fontWeight = FontWeight.Normal,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.11f),
+                            textAlign = TextAlign.Center
+                        )
                     }
-                    strokes.forEach { drawPoints(it) }
-                    drawPoints(currentStroke)
+
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(item.id) {
+                                detectDragGestures(
+                                    onDragStart = { offset ->
+                                        activePath = Path().apply { moveTo(offset.x, offset.y) }
+                                        activePointCount = 1
+                                        drawTick++
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        activePath?.lineTo(change.position.x, change.position.y)
+                                        activePointCount++
+                                        drawTick++
+                                    },
+                                    onDragEnd = {
+                                        val finished = activePath
+                                        if (finished != null && activePointCount >= 2) {
+                                            completedPaths.add(finished)
+                                        }
+                                        activePath = null
+                                        activePointCount = 0
+                                        drawTick++
+                                    },
+                                    onDragCancel = {
+                                        activePath = null
+                                        activePointCount = 0
+                                        drawTick++
+                                    }
+                                )
+                            }
+                    ) {
+                        // Read drawTick so Canvas invalidates smoothly while drawing
+                        val tick = drawTick
+                        if (tick >= 0) {
+                            drawLine(gridColor, Offset(size.width / 2f, 0f), Offset(size.width / 2f, size.height), strokeWidth = 2f)
+                            drawLine(gridColor, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 2f)
+
+                            completedPaths.forEach { path ->
+                                drawPath(path, color = inkColor, style = strokeStyle)
+                            }
+                            activePath?.let { path ->
+                                drawPath(path, color = inkColor, style = strokeStyle)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -841,8 +867,10 @@ private fun KanaKanjiWriteCanvasPanel(
             }
             OutlinedButton(
                 onClick = {
-                    strokes.clear()
-                    currentStroke = emptyList()
+                    completedPaths.clear()
+                    activePath = null
+                    activePointCount = 0
+                    drawTick++
                 },
                 modifier = Modifier.weight(1f)
             ) {
@@ -856,14 +884,16 @@ private fun KanaKanjiWriteCanvasPanel(
             text = "Selesai & Karakter Berikutnya",
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                if (strokes.isNotEmpty()) {
+                if (completedPaths.isNotEmpty()) {
                     onCompleted(item.front)
                 }
-                strokes.clear()
-                currentStroke = emptyList()
+                completedPaths.clear()
+                activePath = null
+                activePointCount = 0
+                drawTick++
                 charIndex = (charIndex + 1) % pool.size
             },
-            enabled = strokes.isNotEmpty(),
+            enabled = completedPaths.isNotEmpty(),
             containerColor = MatchaGreen,
             shadowColor = MatchaGreenDark,
             modifier = Modifier.fillMaxWidth()

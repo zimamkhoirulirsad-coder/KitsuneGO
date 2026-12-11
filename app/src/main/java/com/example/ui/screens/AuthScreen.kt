@@ -24,9 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -72,8 +71,7 @@ import com.example.ui.theme.ToriiOrangeSoft
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit,
-    onContinueAsGuest: () -> Unit
+    onAuthSuccess: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -181,8 +179,8 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FeatureBadge(Icons.Filled.Style, "SRS ala Anki", ToriiOrangeSoft, ToriiOrangeDark)
-                    FeatureBadge(Icons.Filled.MenuBook, "1.190+ Kartu", SoraBlueSoft, SoraBlue)
-                    FeatureBadge(Icons.Filled.AutoAwesome, "Deck & Kartu Custom", MatchaGreenSoft, MatchaGreen)
+                    FeatureBadge(Icons.Filled.MenuBook, "1.198 Kartu", SoraBlueSoft, SoraBlue)
+                    FeatureBadge(Icons.Filled.CloudDone, "Progres Cloud", MatchaGreenSoft, MatchaGreen)
                 }
 
                 Spacer(Modifier.height(24.dp))
@@ -249,25 +247,12 @@ fun AuthScreen(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "google_sign_in_button"
                     )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Tactile3DButton(
-                        text = "Lanjut sebagai Tamu",
-                        onClick = onContinueAsGuest,
-                        leadingIcon = Icons.Filled.PersonOutline,
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        shadowColor = MaterialTheme.colorScheme.outline,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "guest_sign_in_button"
-                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
 
                 Text(
-                    text = "Mode Tamu tersimpan lokal di perangkat. Masuk dengan Google kapan saja untuk sinkronisasi cloud.",
+                    text = "Masuk dengan akun Google agar seluruh progres hafalan, deck pribadi, streak, dan profil belajarmu tersimpan aman di cloud.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

@@ -6,11 +6,14 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -30,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
@@ -59,10 +63,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.example.data.anki.CardSrsState
 import com.example.data.local.AppThemeMode
 import com.example.data.local.ReminderSettings
-import com.example.ui.components.LiquidGlassBarContentClearance
+import com.example.data.local.UserOnboardingProfile
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.TactileCard
 import com.example.ui.theme.FujiIndigo
@@ -79,25 +83,27 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AnkiStatsProfileScreen(
     data: AnkiDashboardData,
     userEmail: String?,
-    isGuest: Boolean,
     themeMode: AppThemeMode,
     reminderSettings: ReminderSettings,
+    onboardingProfile: UserOnboardingProfile = UserOnboardingProfile(),
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onUpdatePreferences: (showFurigana: Boolean, showRomaji: Boolean, dailyCardGoal: Int) -> Unit,
     onUpdateReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onSendTestReminder: () -> Unit,
-    onConnectGoogle: (() -> Unit)?,
+    onEditLearningProfile: () -> Unit = {},
     onSignOut: () -> Unit,
     scrollToTopTrigger: Int,
+    scrollState: ScrollState = rememberScrollState(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val scrollState = rememberScrollState()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = LocalBottomBarClearance.current
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) scrollState.animateScrollTo(0)
@@ -111,16 +117,14 @@ fun AnkiStatsProfileScreen(
         }
     }
 
-    // Aggregate SRS statistics
+    // Precomputed off-main-thread SRS statistics (zero O(N) UI-thread loops)
     val totalCards = data.allCards.size
-    val newCount = data.allCards.count { (data.srsProgress[it.id]?.state ?: CardSrsState.NEW) == CardSrsState.NEW }
-    val learningCount = data.allCards.count { data.srsProgress[it.id]?.state == CardSrsState.LEARNING }
-    val reviewCount = data.allCards.count { data.srsProgress[it.id]?.state == CardSrsState.REVIEW }
-    val masteredCount = data.allCards.count { data.srsProgress[it.id]?.state == CardSrsState.MASTERED }
-
-    val totalReviews = data.srsProgress.values.sumOf { it.totalReviews }
-    val totalCorrect = data.srsProgress.values.sumOf { it.correctReviews }
-    val retentionPercent = if (totalReviews > 0) ((totalCorrect * 100) / totalReviews) else 0
+    val newCount = data.statsNewCount
+    val learningCount = data.statsLearningCount
+    val reviewCount = data.statsReviewCount
+    val masteredCount = data.statsMasteredCount
+    val totalReviews = data.totalLifetimeReviews
+    val retentionPercent = data.retentionPercent
 
     // Last 35 days (5 weeks x 7 days) for Anki Review Heatmap
     val last35Days = remember(data.dailyReviewHistory) {
@@ -141,7 +145,8 @@ fun AnkiStatsProfileScreen(
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
-        val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+        val screenWidth = maxWidth
+        val metrics = computeResponsiveMetrics(screenWidth, maxHeight)
 
         Column(
             modifier = Modifier
@@ -152,7 +157,7 @@ fun AnkiStatsProfileScreen(
                     start = metrics.horizontalPadding,
                     end = metrics.horizontalPadding,
                     top = 12.dp,
-                    bottom = LiquidGlassBarContentClearance + navBarBottom + 20.dp
+                    bottom = bottomClearance + navBarBottom + 16.dp
                 ),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -176,35 +181,95 @@ fun AnkiStatsProfileScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (isGuest) "Mode Tamu (Tersimpan di perangkat)" else (userEmail ?: "Tersinkronisasi Cloud"),
+                            text = userEmail?.takeIf { it.isNotBlank() }?.let { "$it • Tersinkron Cloud" }
+                                ?: "Tersinkronisasi Cloud Database",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                if (isGuest && onConnectGoogle != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Tactile3DButton(
-                        text = "Hubungkan Akun Google (Backup Cloud)",
-                        onClick = onConnectGoogle,
-                        containerColor = SoraBlue,
-                        shadowColor = SoraBlueDark,
-                        modifier = Modifier.fillMaxWidth()
+            }
+
+            // 1b. Learning Needs Profile Card (re-open interactive onboarding anytime)
+            TactileCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = ToriiOrange,
+                        modifier = Modifier.size(20.dp)
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Profil Kebutuhan Belajar",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Tujuan: ${onboardingProfile.goal.title}",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Level: ${onboardingProfile.level.shortLabel} • Rekomendasi: ${onboardingProfile.recommendedDeckLabel}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    onboardingProfile.focusCategories.forEach { cat ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ToriiOrange.copy(alpha = 0.13f)
+                        ) {
+                            Text(
+                                text = cat.labelId,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ToriiOrange,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onEditLearningProfile,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stats_edit_onboarding_button")
+                ) {
+                    Text("Atur Ulang Kebutuhan Belajar")
                 }
             }
 
-            // 2. Stat Grid (2x2)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatsTile(Icons.Filled.LocalFireDepartment, "${data.profile.streakCount} hari", "Streak", ToriiOrange, Modifier.weight(1f))
-                StatsTile(Icons.Filled.TrendingUp, "$retentionPercent%", "Retensi", MatchaGreen, Modifier.weight(1f))
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                StatsTile(Icons.Filled.Style, "$totalReviews", "Total Ulasan", SoraBlue, Modifier.weight(1f))
-                StatsTile(Icons.Filled.CheckCircle, "$masteredCount", "Kartu Matang", FujiIndigo, Modifier.weight(1f))
+            // 2. Stat Grid (4-column on tablets, 2x2 on phones)
+            if (screenWidth >= 760.dp) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatsTile(Icons.Filled.LocalFireDepartment, "${data.profile.streakCount} hari", "Streak", ToriiOrange, Modifier.weight(1f))
+                    StatsTile(Icons.Filled.TrendingUp, "$retentionPercent%", "Retensi", MatchaGreen, Modifier.weight(1f))
+                    StatsTile(Icons.Filled.Style, "$totalReviews", "Total Ulasan", SoraBlue, Modifier.weight(1f))
+                    StatsTile(Icons.Filled.CheckCircle, "$masteredCount", "Kartu Matang", FujiIndigo, Modifier.weight(1f))
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatsTile(Icons.Filled.LocalFireDepartment, "${data.profile.streakCount} hari", "Streak", ToriiOrange, Modifier.weight(1f))
+                    StatsTile(Icons.Filled.TrendingUp, "$retentionPercent%", "Retensi", MatchaGreen, Modifier.weight(1f))
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatsTile(Icons.Filled.Style, "$totalReviews", "Total Ulasan", SoraBlue, Modifier.weight(1f))
+                    StatsTile(Icons.Filled.CheckCircle, "$masteredCount", "Kartu Matang", FujiIndigo, Modifier.weight(1f))
+                }
             }
 
-            // 3. Anki 35-Day Review Heatmap
+            // 3. Anki 35-Day Review Heatmap (width-bounded on tablets so cells stay crisp)
             TactileCard {
                 Text(
                     text = "Kalender Aktivitas (35 Hari Terakhir)",
@@ -218,7 +283,10 @@ fun AnkiStatsProfileScreen(
                 )
                 Spacer(Modifier.height(10.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     last35Days.chunked(7).forEach { week ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -265,9 +333,10 @@ fun AnkiStatsProfileScreen(
                     if (newCount > 0) Box(Modifier.weight(newCount / safeTotal).fillMaxSize().background(SoraBlue.copy(alpha = 0.5f)))
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     LegendDot("Baru", newCount, SoraBlue)
                     LegendDot("Belajar", learningCount, ToriiOrange)
@@ -291,7 +360,10 @@ fun AnkiStatsProfileScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf(10, 20, 30, 50).forEach { goal ->
                         FilterChip(
                             selected = data.dailyCardGoal == goal,
@@ -307,7 +379,11 @@ fun AnkiStatsProfileScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Tampilkan Furigana di depan kartu", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Tampilkan Furigana di depan kartu",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
                     Switch(
                         checked = data.profile.showFurigana,
                         onCheckedChange = { onUpdatePreferences(it, data.profile.showRomaji, data.dailyCardGoal) }
@@ -318,7 +394,11 @@ fun AnkiStatsProfileScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Tampilkan Romaji di depan kartu", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        text = "Tampilkan Romaji di depan kartu",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
                     Switch(
                         checked = data.profile.showRomaji,
                         onCheckedChange = { onUpdatePreferences(data.profile.showFurigana, it, data.dailyCardGoal) }
@@ -332,7 +412,10 @@ fun AnkiStatsProfileScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     listOf(
                         Triple(AppThemeMode.SYSTEM, "Sistem", Icons.Filled.BrightnessAuto),
                         Triple(AppThemeMode.LIGHT, "Terang", Icons.Filled.LightMode),
@@ -395,7 +478,7 @@ fun AnkiStatsProfileScreen(
 
             // 7. Sign Out
             Tactile3DButton(
-                text = if (isGuest) "Kembali ke Halaman Masuk" else "Keluar Akun Google",
+                text = "Keluar Akun Google",
                 onClick = onSignOut,
                 leadingIcon = Icons.AutoMirrored.Filled.Logout,
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,

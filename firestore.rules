@@ -16,6 +16,16 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        ('email_verified' in request.auth.token &&
+         'email' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email == 'rajeswandi22@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -36,6 +46,7 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 128)) &&
              data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
              data.gems is int && data.gems >= 0 && data.gems <= 1000000 &&
              data.hearts is int && data.hearts >= 0 && data.hearts <= 5 &&
@@ -45,6 +56,12 @@ service cloud.firestore {
              data.lastStudyDate is string && data.lastStudyDate.size() <= 20 &&
              data.showFurigana is bool &&
              data.showRomaji is bool &&
+             (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+             (!('learningGoal' in data) || (data.learningGoal is string && data.learningGoal.size() <= 40 && data.learningGoal in ['WORK_IRODORI', 'JLPT_PREP', 'FROM_ZERO', 'HOBBY_TRAVEL'])) &&
+             (!('japaneseLevel' in data) || (data.japaneseLevel is string && data.japaneseLevel.size() <= 40 && data.japaneseLevel in ['ABSOLUTE_BEGINNER', 'BASIC_KANA', 'JLPT_N5', 'INTERMEDIATE_N4'])) &&
+             (!('focusCategories' in data) || (data.focusCategories is list && data.focusCategories.size() <= 10 && (data.focusCategories.size() == 0 || data.focusCategories[0] is string))) &&
+             (!('dailyCardGoal' in data) || (data.dailyCardGoal is int && data.dailyCardGoal >= 5 && data.dailyCardGoal <= 200)) &&
+             (!('recommendedDeckId' in data) || (data.recommendedDeckId is string && data.recommendedDeckId.size() <= 64)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -64,10 +81,55 @@ service cloud.firestore {
     function isValidCardMastery(data, userId, cardId) {
       return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
              data.cardId is string && data.cardId == cardId && data.cardId.size() >= 1 && data.cardId.size() <= 64 &&
-             data.cardType is string && data.cardType.size() <= 20 && data.cardType in ['kotoba', 'kanji'] &&
+             data.cardType is string && data.cardType.size() <= 20 && data.cardType in ['kotoba', 'kanji', 'kana', 'bunpou', 'irodori', 'custom'] &&
              data.masteryLevel is int && data.masteryLevel >= 0 && data.masteryLevel <= 4 &&
              data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 10000 &&
              data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.reviewCount &&
+             (!('srsState' in data) || (data.srsState is string && data.srsState.size() <= 20 && data.srsState in ['NEW', 'LEARNING', 'REVIEW', 'MASTERED'])) &&
+             (!('easeFactor' in data) || (data.easeFactor is number && data.easeFactor >= 1.0 && data.easeFactor <= 5.0)) &&
+             (!('intervalMinutes' in data) || (data.intervalMinutes is int && data.intervalMinutes >= 0 && data.intervalMinutes <= 5256000)) &&
+             (!('repetitions' in data) || (data.repetitions is int && data.repetitions >= 0 && data.repetitions <= 10000)) &&
+             (!('lapses' in data) || (data.lapses is int && data.lapses >= 0 && data.lapses <= 10000)) &&
+             (!('nextReviewAtMillis' in data) || (data.nextReviewAtMillis is int && data.nextReviewAtMillis >= 0)) &&
+             (!('lastReviewedAtMillis' in data) || (data.lastReviewedAtMillis is int && data.lastReviewedAtMillis >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomDeck(data, userId, deckId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.deckId is string && data.deckId == deckId && data.deckId.size() >= 1 && data.deckId.size() <= 64 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 160 &&
+             data.category is string && data.category.size() <= 20 && data.category in ['IRODORI', 'KANA', 'KOTOBA', 'KANJI', 'BUNPOU', 'CUSTOM'] &&
+             data.levelBadge is string && data.levelBadge.size() <= 32 &&
+             data.accent is string && data.accent.size() <= 20 && data.accent in ['TORII', 'MATCHA', 'SORA', 'FUJI', 'KOBAN', 'SAKURA'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomCard(data, userId, cardId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.cardId is string && data.cardId == cardId && data.cardId.size() >= 1 && data.cardId.size() <= 64 &&
+             data.deckId is string && data.deckId.size() >= 1 && data.deckId.size() <= 64 &&
+             data.category is string && data.category.size() <= 20 && data.category in ['IRODORI', 'KANA', 'KOTOBA', 'KANJI', 'BUNPOU', 'CUSTOM'] &&
+             data.front is string && data.front.size() >= 1 && data.front.size() <= 160 &&
+             data.reading is string && data.reading.size() <= 160 &&
+             data.romaji is string && data.romaji.size() <= 160 &&
+             data.meaningId is string && data.meaningId.size() >= 1 && data.meaningId.size() <= 240 &&
+             data.onyomi is string && data.onyomi.size() <= 120 &&
+             data.kunyomi is string && data.kunyomi.size() <= 120 &&
+             data.exampleJp is string && data.exampleJp.size() <= 300 &&
+             data.exampleId is string && data.exampleId.size() <= 300 &&
+             data.noteId is string && data.noteId.size() <= 400 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDailyActivity(data, userId, dateKey) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.dateKey is string && data.dateKey == dateKey && data.dateKey.size() == 10 &&
+             data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 10000 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -85,8 +147,8 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /users/{userId} {
-      allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if false;
+      allow get: if (isOwner(userId) || isAdmin()) && isValidId(userId);
+      allow list: if isAdmin();
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -96,32 +158,38 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'displayName', 'xp', 'gems', 'hearts', 'streakCount',
+                         'userId', 'displayName', 'email', 'xp', 'gems', 'hearts', 'streakCount',
                          'todayXp', 'dailyGoalXp', 'lastStudyDate', 'showFurigana', 'showRomaji',
+                         'onboardingCompleted', 'learningGoal', 'japaneseLevel', 'focusCategories',
+                         'dailyCardGoal', 'recommendedDeckId',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming(), userId);
 
-      allow update: if isOwner(userId) &&
-                       isValidId(userId) &&
+      allow update: if isValidId(userId) &&
                        isValidUserProfile(incoming(), userId) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Action: update gamification stats or preferences
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'displayName', 'xp', 'gems', 'hearts', 'streakCount',
-                           'todayXp', 'dailyGoalXp', 'lastStudyDate', 'showFurigana', 'showRomaji',
-                           'updatedAt'
-                         ])
+                         (
+                           isOwner(userId) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'displayName', 'email', 'xp', 'gems', 'hearts', 'streakCount',
+                             'todayXp', 'dailyGoalXp', 'lastStudyDate', 'showFurigana', 'showRomaji',
+                             'onboardingCompleted', 'learningGoal', 'japaneseLevel', 'focusCategories',
+                             'dailyCardGoal', 'recommendedDeckId',
+                             'updatedAt'
+                           ])
+                         ) ||
+                         isAdmin()
                        );
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
       // Subcollection: Unit Progress
       match /unitProgress/{unitId} {
-        allow get: if isOwner(userId) && isValidId(unitId);
-        allow list: if isOwner(userId);
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(unitId);
+        allow list: if isOwner(userId) || isAdmin();
 
         allow create: if isOwner(userId) &&
                          isValidId(unitId) &&
@@ -142,20 +210,17 @@ service cloud.firestore {
                          incoming().unitId == existing().unitId &&
                          incoming().lessonId == existing().lessonId &&
                          incoming().createdAt == existing().createdAt &&
-                         (
-                           // Action: record unit attempt result
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'completed', 'bestScore', 'stars', 'attempts', 'updatedAt'
-                           ])
-                         );
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'completed', 'bestScore', 'stars', 'attempts', 'updatedAt'
+                         ]);
 
         allow delete: if isOwner(userId) && isValidId(unitId);
       }
 
-      // Subcollection: Flashcard SRS Mastery
+      // Subcollection: Flashcard SRS Mastery (full SM-2 state synced to cloud)
       match /cardMastery/{cardId} {
-        allow get: if isOwner(userId) && isValidId(cardId);
-        allow list: if isOwner(userId);
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(cardId);
+        allow list: if isOwner(userId) || isAdmin();
 
         allow create: if isOwner(userId) &&
                          isValidId(cardId) &&
@@ -165,7 +230,10 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'cardId', 'cardType', 'masteryLevel',
-                           'reviewCount', 'correctCount', 'createdAt', 'updatedAt'
+                           'reviewCount', 'correctCount',
+                           'srsState', 'easeFactor', 'intervalMinutes', 'repetitions',
+                           'lapses', 'nextReviewAtMillis', 'lastReviewedAtMillis',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidCardMastery(incoming(), userId, cardId);
 
@@ -176,20 +244,112 @@ service cloud.firestore {
                          incoming().cardId == existing().cardId &&
                          incoming().cardType == existing().cardType &&
                          incoming().createdAt == existing().createdAt &&
-                         (
-                           // Action: update flashcard review mastery
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'masteryLevel', 'reviewCount', 'correctCount', 'updatedAt'
-                           ])
-                         );
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'masteryLevel', 'reviewCount', 'correctCount',
+                           'srsState', 'easeFactor', 'intervalMinutes', 'repetitions',
+                           'lapses', 'nextReviewAtMillis', 'lastReviewedAtMillis',
+                           'updatedAt'
+                         ]);
 
         allow delete: if isOwner(userId) && isValidId(cardId);
       }
 
+      // Subcollection: Custom User Decks
+      match /customDecks/{deckId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(deckId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deckId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'deckId', 'title', 'subtitle', 'category',
+                           'levelBadge', 'accent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'deckId', 'title', 'subtitle', 'category',
+                           'levelBadge', 'accent', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCustomDeck(incoming(), userId, deckId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deckId) &&
+                         isValidCustomDeck(incoming(), userId, deckId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().deckId == existing().deckId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'subtitle', 'category', 'levelBadge', 'accent', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(deckId);
+      }
+
+      // Subcollection: Custom User Flashcards
+      match /customCards/{cardId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(cardId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'cardId', 'deckId', 'category', 'front',
+                           'reading', 'romaji', 'meaningId', 'onyomi', 'kunyomi',
+                           'exampleJp', 'exampleId', 'noteId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'cardId', 'deckId', 'category', 'front',
+                           'reading', 'romaji', 'meaningId', 'onyomi', 'kunyomi',
+                           'exampleJp', 'exampleId', 'noteId', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCustomCard(incoming(), userId, cardId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         isValidCustomCard(incoming(), userId, cardId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().cardId == existing().cardId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'deckId', 'category', 'front', 'reading', 'romaji',
+                           'meaningId', 'onyomi', 'kunyomi', 'exampleJp',
+                           'exampleId', 'noteId', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(cardId);
+      }
+
+      // Subcollection: Daily Activity Heatmap Counts
+      match /dailyActivity/{dateKey} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(dateKey);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(dateKey) &&
+                         incoming().keys().hasAll([
+                           'userId', 'dateKey', 'reviewCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'dateKey', 'reviewCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidDailyActivity(incoming(), userId, dateKey);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(dateKey) &&
+                         isValidDailyActivity(incoming(), userId, dateKey) &&
+                         incoming().userId == existing().userId &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'reviewCount', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(dateKey);
+      }
+
       // Subcollection: Kaiwa Session Logs
       match /kaiwaLogs/{logId} {
-        allow get: if isOwner(userId) && isValidId(logId);
-        allow list: if isOwner(userId);
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(logId);
+        allow list: if isOwner(userId) || isAdmin();
 
         allow create: if isOwner(userId) &&
                          isValidId(logId) &&

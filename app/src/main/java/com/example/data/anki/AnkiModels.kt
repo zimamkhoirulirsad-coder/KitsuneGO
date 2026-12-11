@@ -1,5 +1,7 @@
 package com.example.data.anki
 
+import androidx.compose.runtime.Immutable
+
 enum class DeckCategory(val labelId: String) {
     IRODORI("Irodori 入門"),
     KANA("Kana"),
@@ -37,6 +39,7 @@ enum class AnkiGrade(
     EASY("Mudah", "Langsung hafal", 3, true)
 }
 
+@Immutable
 data class FlashcardDeck(
     val id: String,
     val title: String,
@@ -47,6 +50,7 @@ data class FlashcardDeck(
     val isCustom: Boolean = false
 )
 
+@Immutable
 data class FlashcardItem(
     val id: String,
     val deckId: String,
@@ -64,8 +68,20 @@ data class FlashcardItem(
     val noteId: String = "",
     val tag: String = "",
     val isCustom: Boolean = false
-)
+) {
+    /** Fast zero-allocation case-insensitive match for instant browser search. */
+    fun matchesQuery(query: String): Boolean {
+        return front.contains(query, ignoreCase = true) ||
+            reading.contains(query, ignoreCase = true) ||
+            romaji.contains(query, ignoreCase = true) ||
+            meaningId.contains(query, ignoreCase = true) ||
+            onyomi.contains(query, ignoreCase = true) ||
+            kunyomi.contains(query, ignoreCase = true) ||
+            tag.contains(query, ignoreCase = true)
+    }
+}
 
+@Immutable
 data class CardSrsProgress(
     val cardId: String,
     val state: CardSrsState = CardSrsState.NEW,
@@ -79,6 +95,7 @@ data class CardSrsProgress(
     val lastReviewedAtMillis: Long = 0L
 )
 
+@Immutable
 data class DeckDueCounts(
     val totalCards: Int,
     val newCount: Int,

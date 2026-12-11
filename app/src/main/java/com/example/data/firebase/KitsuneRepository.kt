@@ -2,6 +2,12 @@ package com.example.data.firebase
 
 import android.content.Context
 import com.example.R
+import com.example.data.anki.CardSrsProgress
+import com.example.data.anki.CardSrsState
+import com.example.data.anki.FlashcardDeck
+import com.example.data.anki.FlashcardItem
+import com.example.data.local.JapaneseLevel
+import com.example.data.local.LearningGoal
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -9,6 +15,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -33,9 +40,12 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
     private val auth = Firebase.auth
 
     private fun requireUserId(): String {
-        return auth.currentUser?.uid
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Pengguna harus masuk dengan Google sebelum mengakses Firestore.")
     }
+
+    private fun sanitizeDocId(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64).ifBlank { "item_0" }
 
     private fun todayDateString(): String {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -55,32 +65,58 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
             val uid = requireUserId()
             path = "users/$uid"
             val docRef = db.collection("users").document(uid)
-            val snapshot = docRef.get().await()
+            val snapshot = try {
+                docRef.get().await()
+            } catch (networkErr: Exception) {
+                if (networkErr is CancellationException) throw networkErr
+                runCatching { docRef.get(Source.CACHE).await() }.getOrElse { throw networkErr }
+            }
             if (snapshot.exists()) {
                 val existing = snapshot.toObject(
                     UserProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
                 if (existing != null) {
+                    // Backfill email on older profiles so admin database always has it
+                    val authEmail = auth.currentUser?.email?.trim().orEmpty().take(128)
+                    if (existing.email.isBlank() && authEmail.isNotBlank()) {
+                        runCatching {
+                            docRef.update(
+                                mapOf(
+                                    "email" to authEmail,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                        }
+                    }
                     return Result.success(existing)
                 }
             }
 
             val rawName = auth.currentUser?.displayName?.trim().orEmpty()
             val safeName = (if (rawName.isBlank()) "Pelajar Kitsune" else rawName).take(80)
+            val safeEmail = auth.currentUser?.email?.trim().orEmpty().take(128)
             val today = todayDateString()
+            val defaultFocus = listOf("IRODORI", "KOTOBA")
             val payload = mapOf(
                 "userId" to uid,
                 "displayName" to safeName,
+                "email" to safeEmail,
                 "xp" to 0,
                 "gems" to 50,
                 "hearts" to 5,
                 "streakCount" to 1,
                 "todayXp" to 0,
-                "dailyGoalXp" to 50,
+                "dailyGoalXp" to 100,
                 "lastStudyDate" to today,
                 "showFurigana" to true,
                 "showRomaji" to true,
+                "onboardingCompleted" to false,
+                "learningGoal" to LearningGoal.WORK_IRODORI.name,
+                "japaneseLevel" to JapaneseLevel.BASIC_KANA.name,
+                "focusCategories" to defaultFocus,
+                "dailyCardGoal" to 20,
+                "recommendedDeckId" to "deck_irodori_01",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -90,15 +126,22 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
                     id = uid,
                     userId = uid,
                     displayName = safeName,
+                    email = safeEmail,
                     xp = 0,
                     gems = 50,
                     hearts = 5,
                     streakCount = 1,
                     todayXp = 0,
-                    dailyGoalXp = 50,
+                    dailyGoalXp = 100,
                     lastStudyDate = today,
                     showFurigana = true,
-                    showRomaji = true
+                    showRomaji = true,
+                    onboardingCompleted = false,
+                    learningGoal = LearningGoal.WORK_IRODORI.name,
+                    japaneseLevel = JapaneseLevel.BASIC_KANA.name,
+                    focusCategories = defaultFocus,
+                    dailyCardGoal = 20,
+                    recommendedDeckId = "deck_irodori_01"
                 )
             )
         } catch (e: CancellationException) {
@@ -188,6 +231,84 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
         )
     }
 
+    override fun observeCustomDecks(): Flow<List<CloudCustomDeck>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/customDecks"
+        emitAll(
+            db.collection("users").document(uid).collection("customDecks")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CloudCustomDeck::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    override fun observeCustomCards(): Flow<List<CloudCustomCard>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/customCards"
+        emitAll(
+            db.collection("users").document(uid).collection("customCards")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CloudCustomCard::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    override fun observeDailyActivity(): Flow<List<CloudDailyActivity>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/dailyActivity"
+        emitAll(
+            db.collection("users").document(uid).collection("dailyActivity")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        CloudDailyActivity::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     override fun observeKaiwaLogs(): Flow<List<KaiwaLog>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/kaiwaLogs"
@@ -214,6 +335,63 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
                     throw error
                 }
         )
+    }
+
+    override suspend fun saveOnboardingProfile(
+        displayName: String,
+        learningGoal: String,
+        japaneseLevel: String,
+        focusCategories: List<String>,
+        dailyCardGoal: Int,
+        recommendedDeckId: String,
+        showFurigana: Boolean,
+        showRomaji: Boolean
+    ): Result<Unit> {
+        var path = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid"
+            val safeName = displayName.trim().ifBlank {
+                auth.currentUser?.displayName?.trim().orEmpty().ifBlank { "Pelajar Kitsune" }
+            }.take(80)
+            val safeGoal = if (LearningGoal.entries.any { it.name == learningGoal }) {
+                learningGoal
+            } else {
+                LearningGoal.WORK_IRODORI.name
+            }
+            val safeLevel = if (JapaneseLevel.entries.any { it.name == japaneseLevel }) {
+                japaneseLevel
+            } else {
+                JapaneseLevel.BASIC_KANA.name
+            }
+            val safeFocus = focusCategories.take(10).ifEmpty { listOf("IRODORI") }
+            val safeCardGoal = dailyCardGoal.coerceIn(5, 200)
+            val safeGoalXp = (safeCardGoal * 5).coerceIn(10, 500)
+            val safeEmail = auth.currentUser?.email?.trim().orEmpty().take(128)
+
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "displayName" to safeName,
+                    "email" to safeEmail,
+                    "onboardingCompleted" to true,
+                    "learningGoal" to safeGoal,
+                    "japaneseLevel" to safeLevel,
+                    "focusCategories" to safeFocus,
+                    "dailyCardGoal" to safeCardGoal,
+                    "dailyGoalXp" to safeGoalXp,
+                    "recommendedDeckId" to recommendedDeckId.take(64),
+                    "showFurigana" to showFurigana,
+                    "showRomaji" to showRomaji,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
     }
 
     override suspend fun awardXpAndGems(
@@ -272,8 +450,8 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
         var path = "users/unauthenticated/unitProgress/$unitId"
         return try {
             val uid = requireUserId()
-            require(unitId.matches(Regex("^[a-zA-Z0-9_\\-]+$"))) { "Invalid unitId" }
-            val docRef = db.collection("users").document(uid).collection("unitProgress").document(unitId)
+            val cleanId = sanitizeDocId(unitId)
+            val docRef = db.collection("users").document(uid).collection("unitProgress").document(cleanId)
             path = docRef.path
 
             val safeScore = scorePercent.coerceIn(0, 100)
@@ -287,7 +465,7 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
                 docRef.set(
                     mapOf(
                         "userId" to uid,
-                        "unitId" to unitId,
+                        "unitId" to cleanId,
                         "lessonId" to lessonId.take(64),
                         "completed" to true,
                         "bestScore" to safeScore,
@@ -327,8 +505,11 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
         var path = "users/unauthenticated/cardMastery/$cardId"
         return try {
             val uid = requireUserId()
-            require(cardType == "kotoba" || cardType == "kanji") { "Invalid cardType" }
-            val docRef = db.collection("users").document(uid).collection("cardMastery").document(cardId)
+            val cleanId = sanitizeDocId(cardId)
+            val safeType = if (cardType in setOf("kotoba", "kanji", "kana", "bunpou", "irodori", "custom")) {
+                cardType
+            } else "kotoba"
+            val docRef = db.collection("users").document(uid).collection("cardMastery").document(cleanId)
             path = docRef.path
 
             val prevLevel = existing?.masteryLevel ?: 0
@@ -341,8 +522,8 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
                 docRef.set(
                     mapOf(
                         "userId" to uid,
-                        "cardId" to cardId.take(64),
-                        "cardType" to cardType,
+                        "cardId" to cleanId,
+                        "cardType" to safeType,
                         "masteryLevel" to nextLevel,
                         "reviewCount" to nextReviewCount,
                         "correctCount" to nextCorrectCount,
@@ -356,6 +537,281 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
                         "masteryLevel" to nextLevel,
                         "reviewCount" to nextReviewCount,
                         "correctCount" to nextCorrectCount,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun syncCardSrsProgress(
+        cardId: String,
+        cardType: String,
+        progress: CardSrsProgress,
+        existing: CardMastery?
+    ): Result<Unit> {
+        var path = "users/unauthenticated/cardMastery/$cardId"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeDocId(cardId)
+            val safeType = if (cardType in setOf("kotoba", "kanji", "kana", "bunpou", "irodori", "custom")) {
+                cardType
+            } else "kotoba"
+            val docRef = db.collection("users").document(uid).collection("cardMastery").document(cleanId)
+            path = docRef.path
+
+            val masteryLevel = when (progress.state) {
+                CardSrsState.NEW -> 0
+                CardSrsState.LEARNING -> 1
+                CardSrsState.REVIEW -> if (progress.repetitions >= 3) 3 else 2
+                CardSrsState.MASTERED -> 4
+            }
+            val safeReviews = progress.totalReviews.coerceIn(0, 10000)
+            val safeCorrect = progress.correctReviews.coerceIn(0, safeReviews)
+            val safeEase = progress.easeFactor.toDouble().coerceIn(1.3, 5.0)
+            val safeInterval = progress.intervalMinutes.coerceIn(0L, 5256000L)
+            val safeReps = progress.repetitions.coerceIn(0, 10000)
+            val safeLapses = progress.lapses.coerceIn(0, 10000)
+            val safeNextReview = progress.nextReviewAtMillis.coerceAtLeast(0L)
+            val safeLastReview = progress.lastReviewedAtMillis.coerceAtLeast(0L)
+
+            if (existing == null) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "cardId" to cleanId,
+                        "cardType" to safeType,
+                        "masteryLevel" to masteryLevel,
+                        "reviewCount" to safeReviews,
+                        "correctCount" to safeCorrect,
+                        "srsState" to progress.state.name,
+                        "easeFactor" to safeEase,
+                        "intervalMinutes" to safeInterval,
+                        "repetitions" to safeReps,
+                        "lapses" to safeLapses,
+                        "nextReviewAtMillis" to safeNextReview,
+                        "lastReviewedAtMillis" to safeLastReview,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "masteryLevel" to masteryLevel,
+                        "reviewCount" to safeReviews,
+                        "correctCount" to safeCorrect,
+                        "srsState" to progress.state.name,
+                        "easeFactor" to safeEase,
+                        "intervalMinutes" to safeInterval,
+                        "repetitions" to safeReps,
+                        "lapses" to safeLapses,
+                        "nextReviewAtMillis" to safeNextReview,
+                        "lastReviewedAtMillis" to safeLastReview,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteCardSrsProgress(cardId: String): Result<Unit> {
+        var path = "users/unauthenticated/cardMastery/$cardId"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeDocId(cardId)
+            val docRef = db.collection("users").document(uid).collection("cardMastery").document(cleanId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun saveCustomDeck(deck: FlashcardDeck, isExisting: Boolean): Result<Unit> {
+        var path = "users/unauthenticated/customDecks/${deck.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeDocId(deck.id)
+            val docRef = db.collection("users").document(uid).collection("customDecks").document(cleanId)
+            path = docRef.path
+
+            val title = deck.title.trim().ifBlank { "Deck Custom" }.take(80)
+            val subtitle = deck.subtitle.trim().take(160)
+            val levelBadge = deck.levelBadge.trim().ifBlank { "Custom" }.take(32)
+
+            if (!isExisting) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "deckId" to cleanId,
+                        "title" to title,
+                        "subtitle" to subtitle,
+                        "category" to deck.category.name,
+                        "levelBadge" to levelBadge,
+                        "accent" to deck.accent.name,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "title" to title,
+                        "subtitle" to subtitle,
+                        "category" to deck.category.name,
+                        "levelBadge" to levelBadge,
+                        "accent" to deck.accent.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteCustomDeck(deckId: String): Result<Unit> {
+        var path = "users/unauthenticated/customDecks/$deckId"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeDocId(deckId)
+            val docRef = db.collection("users").document(uid).collection("customDecks").document(cleanId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun saveCustomCard(card: FlashcardItem, isExisting: Boolean): Result<Unit> {
+        var path = "users/unauthenticated/customCards/${card.id}"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeDocId(card.id)
+            val docRef = db.collection("users").document(uid).collection("customCards").document(cleanId)
+            path = docRef.path
+
+            val front = card.front.trim().ifBlank { "-" }.take(160)
+            val meaning = card.meaningId.trim().ifBlank { "-" }.take(240)
+            val deckId = sanitizeDocId(card.deckId)
+
+            if (!isExisting) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "cardId" to cleanId,
+                        "deckId" to deckId,
+                        "category" to card.category.name,
+                        "front" to front,
+                        "reading" to card.reading.trim().take(160),
+                        "romaji" to card.romaji.trim().take(160),
+                        "meaningId" to meaning,
+                        "onyomi" to card.onyomi.trim().take(120),
+                        "kunyomi" to card.kunyomi.trim().take(120),
+                        "exampleJp" to card.exampleJp.trim().take(300),
+                        "exampleId" to card.exampleId.trim().take(300),
+                        "noteId" to card.noteId.trim().take(400),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "deckId" to deckId,
+                        "category" to card.category.name,
+                        "front" to front,
+                        "reading" to card.reading.trim().take(160),
+                        "romaji" to card.romaji.trim().take(160),
+                        "meaningId" to meaning,
+                        "onyomi" to card.onyomi.trim().take(120),
+                        "kunyomi" to card.kunyomi.trim().take(120),
+                        "exampleJp" to card.exampleJp.trim().take(300),
+                        "exampleId" to card.exampleId.trim().take(300),
+                        "noteId" to card.noteId.trim().take(400),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun deleteCustomCard(cardId: String): Result<Unit> {
+        var path = "users/unauthenticated/customCards/$cardId"
+        return try {
+            val uid = requireUserId()
+            val cleanId = sanitizeDocId(cardId)
+            val docRef = db.collection("users").document(uid).collection("customCards").document(cleanId)
+            path = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun syncDailyActivity(
+        dateKey: String,
+        reviewCount: Int,
+        existsInCloud: Boolean
+    ): Result<Unit> {
+        var path = "users/unauthenticated/dailyActivity/$dateKey"
+        return try {
+            val uid = requireUserId()
+            val cleanKey = sanitizeDocId(dateKey).take(10)
+            if (cleanKey.length != 10) return Result.failure(IllegalArgumentException("Invalid dateKey"))
+            val docRef = db.collection("users").document(uid).collection("dailyActivity").document(cleanKey)
+            path = docRef.path
+            val safeCount = reviewCount.coerceIn(0, 10000)
+
+            if (!existsInCloud) {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "dateKey" to cleanKey,
+                        "reviewCount" to safeCount,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "reviewCount" to safeCount,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -406,20 +862,23 @@ class KitsuneRepository(private val db: FirebaseFirestore) : KitsuneProgressStor
     override suspend fun updatePreferences(
         showFurigana: Boolean,
         showRomaji: Boolean,
-        dailyGoalXp: Int
+        dailyGoalXp: Int,
+        dailyCardGoal: Int?
     ): Result<Unit> {
         var path = "users/unauthenticated"
         return try {
             val uid = requireUserId()
             path = "users/$uid"
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "showFurigana" to showFurigana,
-                    "showRomaji" to showRomaji,
-                    "dailyGoalXp" to dailyGoalXp.coerceIn(10, 500),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val updates = mutableMapOf<String, Any>(
+                "showFurigana" to showFurigana,
+                "showRomaji" to showRomaji,
+                "dailyGoalXp" to dailyGoalXp.coerceIn(10, 500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (dailyCardGoal != null) {
+                updates["dailyCardGoal"] = dailyCardGoal.coerceIn(5, 200)
+            }
+            db.collection("users").document(uid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

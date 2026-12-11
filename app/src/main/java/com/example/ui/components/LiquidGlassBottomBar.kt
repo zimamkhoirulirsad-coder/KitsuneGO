@@ -79,6 +79,12 @@ import kotlin.math.roundToInt
  */
 val LiquidGlassBarContentClearance: Dp = 96.dp
 
+/**
+ * Active bottom clearance provided by the adaptive app shell:
+ * 96.dp when floating Liquid Glass bottom bar is visible, 12.dp when side NavigationRail is used.
+ */
+val LocalBottomBarClearance = androidx.compose.runtime.compositionLocalOf { LiquidGlassBarContentClearance }
+
 private val PILL_INSET = 4.dp
 private val NAV_BAR_GUTTER = 19.dp
 private val NAV_BAR_LIFT = 6.dp
@@ -117,11 +123,12 @@ internal fun isReducedMotionEnabled(context: Context): Boolean {
 @Composable
 fun LiquidGlassBackdropSource(
     backdrop: LayerBackdrop,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Box(
-        modifier = modifier.layerBackdrop(backdrop)
+        modifier = if (enabled) modifier.layerBackdrop(backdrop) else modifier
     ) {
         content()
     }
@@ -157,6 +164,10 @@ fun LiquidGlassFloatingBottomBar(
     val scope = rememberCoroutineScope()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reducedMotion = remember(context) { isReducedMotionEnabled(context) }
+    val realtimeGlass = remember(context, reducedMotion) {
+        !reducedMotion && shouldUseRealtimeGlass(context)
+    }
+    val lensEnabled = realtimeGlass && isLensSupported()
 
     val pillShape = remember { RoundedCornerShape(percent = 50) }
     val barGlass = rememberLayerBackdrop()
@@ -201,8 +212,6 @@ fun LiquidGlassFloatingBottomBar(
         )
     }
 
-    val padPx = with(density) { PILL_INSET.toPx() }
-
     fun pillCenterInRow(pos: Float): Offset {
         val visualPos = if (isRtl) (itemCount - 1 - pos) else pos
         val cx = (visualPos + 0.5f) * tabWidthPx
@@ -232,15 +241,15 @@ fun LiquidGlassFloatingBottomBar(
                 .testTag("liquid_glass_bottom_bar")
         ) {
             // Resting flat indicator behind the tab row
-            if (tabWidthPx > 0f && rowSize.height > 0 && (pill.isFlat || !isLensSupported() || reducedMotion)) {
+            if (tabWidthPx > 0f && rowSize.height > 0 && (pill.isFlat || !lensEnabled)) {
                 FlatSelectionPill(
                     color = indicatorColor,
                     modifier = Modifier
                         .matchParentSize()
                         .pillPlacement(
-                            center = { pillCenterInRow(pill.position) + Offset(padPx, padPx) },
+                            center = { pillCenterInRow(pill.position) },
                             size = {
-                                if (reducedMotion || isLensSupported()) restSize
+                                if (reducedMotion || lensEnabled) restSize
                                 else pill.liveSize(restSize, liftedSize)
                             }
                         )
@@ -252,7 +261,7 @@ fun LiquidGlassFloatingBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(
-                        if (isLensSupported() && !reducedMotion) {
+                        if (lensEnabled) {
                             Modifier.layerBackdrop(tabRowBackdrop)
                         } else {
                             Modifier
@@ -337,8 +346,8 @@ fun LiquidGlassFloatingBottomBar(
                 }
             }
 
-            // Lifted refractive glass lens pill during motion/drag (API 33+)
-            if (tabWidthPx > 0f && rowSize.height > 0 && isLensSupported() && !reducedMotion && !pill.isFlat) {
+            // Lifted refractive glass lens pill during motion/drag (API 33+ capable devices)
+            if (tabWidthPx > 0f && rowSize.height > 0 && lensEnabled && !pill.isFlat) {
                 GlassSelectionPill(
                     motion = pill,
                     fillColor = indicatorColor,
@@ -347,7 +356,7 @@ fun LiquidGlassFloatingBottomBar(
                     modifier = Modifier
                         .matchParentSize()
                         .pillPlacement(
-                            center = { pillCenterInRow(pill.position) + Offset(padPx, padPx) },
+                            center = { pillCenterInRow(pill.position) },
                             size = { pill.liveSize(restSize, liftedSize) }
                         )
                 )

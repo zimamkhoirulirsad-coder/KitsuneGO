@@ -1,9 +1,13 @@
 package com.example.data.anki
 
 import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -20,25 +24,46 @@ private const val KEY_DAILY_CARD_GOAL = "daily_card_goal"
 /**
  * Persistent local storage for Anki SM-2 scheduling state, custom user decks,
  * custom user flashcards, and daily review history (for the Anki calendar heatmap).
+ *
+ * All JSON parsing & serialization runs on a serialized background IO dispatcher
+ * so UI startup, scrolling, and rapid flashcard grading remain 100% jank-free.
  */
-class AnkiStorage(context: Context) {
+class AnkiStorage(context: Context, userId: String = "default") {
 
-    private val prefs = context.applicationContext.getSharedPreferences(ANKI_PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val safeUserKey = userId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(48).ifBlank { "default" }
+    private val prefs by lazy {
+        appContext.getSharedPreferences("${ANKI_PREFS_NAME}_$safeUserKey", Context.MODE_PRIVATE)
+    }
 
-    private val _srsProgress = MutableStateFlow(loadSrsProgress())
+    @Suppress("OPT_IN_USAGE")
+    private val ioDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val ioScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+    private val _srsProgress = MutableStateFlow<Map<String, CardSrsProgress>>(emptyMap())
     val srsProgress: StateFlow<Map<String, CardSrsProgress>> = _srsProgress.asStateFlow()
 
-    private val _customDecks = MutableStateFlow(loadCustomDecks())
+    private val _customDecks = MutableStateFlow<List<FlashcardDeck>>(emptyList())
     val customDecks: StateFlow<List<FlashcardDeck>> = _customDecks.asStateFlow()
 
-    private val _customCards = MutableStateFlow(loadCustomCards())
+    private val _customCards = MutableStateFlow<List<FlashcardItem>>(emptyList())
     val customCards: StateFlow<List<FlashcardItem>> = _customCards.asStateFlow()
 
-    private val _dailyReviewHistory = MutableStateFlow(loadDailyReviewHistory())
+    private val _dailyReviewHistory = MutableStateFlow<Map<String, Int>>(emptyMap())
     val dailyReviewHistory: StateFlow<Map<String, Int>> = _dailyReviewHistory.asStateFlow()
 
-    private val _dailyCardGoal = MutableStateFlow(prefs.getInt(KEY_DAILY_CARD_GOAL, 20).coerceIn(5, 200))
+    private val _dailyCardGoal = MutableStateFlow(20)
     val dailyCardGoal: StateFlow<Int> = _dailyCardGoal.asStateFlow()
+
+    init {
+        ioScope.launch {
+            _srsProgress.value = loadSrsProgress()
+            _customDecks.value = loadCustomDecks()
+            _customCards.value = loadCustomCards()
+            _dailyReviewHistory.value = loadDailyReviewHistory()
+            _dailyCardGoal.value = prefs.getInt(KEY_DAILY_CARD_GOAL, 20).coerceIn(5, 200)
+        }
+    }
 
     fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
@@ -46,7 +71,7 @@ class AnkiStorage(context: Context) {
         val next = _srsProgress.value.toMutableMap()
         next[progress.cardId] = progress
         _srsProgress.value = next
-        persistSrsProgress(next)
+        ioScope.launch { persistSrsProgress(next) }
     }
 
     fun restoreCardProgress(cardId: String, previous: CardSrsProgress?) {
@@ -57,21 +82,21 @@ class AnkiStorage(context: Context) {
             next[cardId] = previous
         }
         _srsProgress.value = next
-        persistSrsProgress(next)
+        ioScope.launch { persistSrsProgress(next) }
     }
 
     fun resetCardProgress(cardId: String) {
         val next = _srsProgress.value.toMutableMap()
         next.remove(cardId)
         _srsProgress.value = next
-        persistSrsProgress(next)
+        ioScope.launch { persistSrsProgress(next) }
     }
 
     fun resetDeckProgress(cardIds: Collection<String>) {
         val next = _srsProgress.value.toMutableMap()
         cardIds.forEach { next.remove(it) }
         _srsProgress.value = next
-        persistSrsProgress(next)
+        ioScope.launch { persistSrsProgress(next) }
     }
 
     fun incrementTodayReviewCount(delta: Int = 1) {
@@ -80,13 +105,13 @@ class AnkiStorage(context: Context) {
         val updated = ((next[key] ?: 0) + delta).coerceAtLeast(0)
         next[key] = updated
         _dailyReviewHistory.value = next
-        persistDailyHistory(next)
+        ioScope.launch { persistDailyHistory(next) }
     }
 
     fun setDailyCardGoal(goal: Int) {
         val clamped = goal.coerceIn(5, 200)
-        prefs.edit().putInt(KEY_DAILY_CARD_GOAL, clamped).apply()
         _dailyCardGoal.value = clamped
+        ioScope.launch { prefs.edit().putInt(KEY_DAILY_CARD_GOAL, clamped).apply() }
     }
 
     fun addOrUpdateCustomDeck(deck: FlashcardDeck) {
@@ -94,7 +119,7 @@ class AnkiStorage(context: Context) {
         val idx = current.indexOfFirst { it.id == deck.id }
         if (idx >= 0) current[idx] = deck else current.add(0, deck)
         _customDecks.value = current
-        persistCustomDecks(current)
+        ioScope.launch { persistCustomDecks(current) }
     }
 
     fun deleteCustomDeck(deckId: String) {
@@ -103,8 +128,10 @@ class AnkiStorage(context: Context) {
         val nextCards = _customCards.value.filterNot { it.deckId == deckId }
         _customDecks.value = nextDecks
         _customCards.value = nextCards
-        persistCustomDecks(nextDecks)
-        persistCustomCards(nextCards)
+        ioScope.launch {
+            persistCustomDecks(nextDecks)
+            persistCustomCards(nextCards)
+        }
         if (removedCardIds.isNotEmpty()) {
             resetDeckProgress(removedCardIds)
         }
@@ -115,13 +142,13 @@ class AnkiStorage(context: Context) {
         val idx = current.indexOfFirst { it.id == card.id }
         if (idx >= 0) current[idx] = card else current.add(0, card)
         _customCards.value = current
-        persistCustomCards(current)
+        ioScope.launch { persistCustomCards(current) }
     }
 
     fun deleteCustomCard(cardId: String) {
         val nextCards = _customCards.value.filterNot { it.id == cardId }
         _customCards.value = nextCards
-        persistCustomCards(nextCards)
+        ioScope.launch { persistCustomCards(nextCards) }
         resetCardProgress(cardId)
     }
 

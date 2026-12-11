@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -77,7 +78,8 @@ import com.example.data.anki.DeckAccent
 import com.example.data.anki.DeckCategory
 import com.example.data.anki.DeckDueCounts
 import com.example.data.anki.FlashcardDeck
-import com.example.ui.components.LiquidGlassBarContentClearance
+import com.example.data.local.UserOnboardingProfile
+import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.lightweightLiquidGlass
 import com.example.ui.components.liquidGlassRim
@@ -95,6 +97,21 @@ import com.example.ui.theme.ToriiOrange
 import com.example.ui.theme.ToriiOrangeDark
 import com.example.ui.theme.computeResponsiveMetrics
 import com.example.ui.viewmodel.AnkiDashboardData
+import java.util.Calendar
+
+private enum class LobbyFilterScope {
+    FOCUS,
+    ALL
+}
+
+private fun japaneseTimeGreeting(): String {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    return when (hour) {
+        in 4..10 -> "おはよう"
+        in 11..17 -> "こんにちは"
+        else -> "こんばんは"
+    }
+}
 
 fun DeckAccent.primaryColor(): Color = when (this) {
     DeckAccent.TORII -> ToriiOrange
@@ -139,29 +156,78 @@ fun DeckHomeScreen(
         noteId: String
     ) -> Unit,
     scrollToTopTrigger: Int,
+    onboardingProfile: UserOnboardingProfile = UserOnboardingProfile(),
+    onEditLearningProfile: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState()
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bottomClearance = LocalBottomBarClearance.current
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
     }
 
+    var filterScope by remember(onboardingProfile.completed) {
+        mutableStateOf(
+            if (onboardingProfile.completed && onboardingProfile.focusCategories.isNotEmpty()) {
+                LobbyFilterScope.FOCUS
+            } else {
+                LobbyFilterScope.ALL
+            }
+        )
+    }
     var selectedCategory by remember { mutableStateOf<DeckCategory?>(null) }
     var showCreateDeckDialog by remember { mutableStateOf(false) }
     var addCardTargetDeck by remember { mutableStateOf<FlashcardDeck?>(null) }
 
-    val filteredDecks = remember(data.decks, selectedCategory) {
-        if (selectedCategory == null) data.decks
-        else if (selectedCategory == DeckCategory.CUSTOM) data.decks.filter { it.isCustom }
-        else data.decks.filter { it.category == selectedCategory }
+    val focusDeckCount = remember(data.decks, onboardingProfile.focusCategories, onboardingProfile.recommendedDeckId) {
+        data.decks.count { deck ->
+            deck.isCustom ||
+                deck.id == onboardingProfile.recommendedDeckId ||
+                deck.category in onboardingProfile.focusCategories
+        }
     }
 
-    val totalNew = data.deckCounts.values.sumOf { it.newCount }
-    val totalLearning = data.deckCounts.values.sumOf { it.learningCount }
-    val totalReview = data.deckCounts.values.sumOf { it.reviewCount }
-    val totalMastered = data.deckCounts.values.sumOf { it.masteredCount }
+    val filteredDecks = remember(
+        data.decks,
+        filterScope,
+        selectedCategory,
+        onboardingProfile.focusCategories,
+        onboardingProfile.recommendedDeckId
+    ) {
+        val base = when {
+            selectedCategory == DeckCategory.CUSTOM -> data.decks.filter { it.isCustom }
+            selectedCategory != null -> data.decks.filter { it.category == selectedCategory }
+            filterScope == LobbyFilterScope.FOCUS && onboardingProfile.focusCategories.isNotEmpty() ->
+                data.decks.filter { deck ->
+                    deck.isCustom ||
+                        deck.id == onboardingProfile.recommendedDeckId ||
+                        deck.category in onboardingProfile.focusCategories
+                }
+            else -> data.decks
+        }
+        // Always prioritize user's recommended deck -> custom decks -> focus categories
+        base.sortedWith(
+            compareBy<FlashcardDeck>(
+                { it.id != onboardingProfile.recommendedDeckId },
+                { !it.isCustom },
+                { it.category !in onboardingProfile.focusCategories }
+            )
+        )
+    }
+
+    val learnerName = remember(data.profile.displayName, onboardingProfile.nickname) {
+        onboardingProfile.nickname.trim().ifBlank {
+            data.profile.displayName.trim().ifBlank { "Pelajar Kitsune" }
+        }
+    }
+    val greetingJp = remember { japaneseTimeGreeting() }
+
+    val totalNew = data.totalNewDue
+    val totalLearning = data.totalLearningDue
+    val totalReview = data.totalReviewDue
+    val totalMastered = data.totalMasteredCards
     val goalProgress = (data.todayReviewedCount.toFloat() / data.dailyCardGoal.coerceAtLeast(1).toFloat())
         .coerceIn(0f, 1f)
 
@@ -172,7 +238,8 @@ fun DeckHomeScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
-        val useTwoColumns = maxWidth >= 700.dp
+        val gridColumns = metrics.gridColumns
+        val isNarrow = maxWidth < 360.dp
 
         LazyColumn(
             state = listState,
@@ -180,7 +247,7 @@ fun DeckHomeScreen(
                 start = metrics.horizontalPadding,
                 end = metrics.horizontalPadding,
                 top = 12.dp,
-                bottom = LiquidGlassBarContentClearance + navBarBottom + 20.dp
+                bottom = bottomClearance + navBarBottom + 16.dp
             ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
@@ -188,28 +255,32 @@ fun DeckHomeScreen(
                 .fillMaxSize()
         ) {
             // 1. Clean Top Header Bar
-            item(key = "home_top_header") {
+            item(key = "home_top_header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
-                            text = "KitsuneGo",
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.onBackground
+                            text = "$greetingJp, $learnerName",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Flashcard SRS Jepang • ${data.allCards.size} kartu",
+                            text = "${onboardingProfile.goal.badge} • ${onboardingProfile.level.shortLabel} • ${data.profile.xp} XP",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 6.dp else 8.dp)
                     ) {
                         // Streak badge
                         Box(
@@ -221,7 +292,7 @@ fun DeckHomeScreen(
                                 )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = if (isNarrow) 8.dp else 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -239,10 +310,10 @@ fun DeckHomeScreen(
                             }
                         }
 
-                        // Dark/Light Theme Toggle
+                        // Dark/Light Theme Toggle (48.dp touch target)
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .lightweightLiquidGlass(
                                     shape = CircleShape,
                                     fallbackColor = MaterialTheme.colorScheme.surface
@@ -259,19 +330,19 @@ fun DeckHomeScreen(
                             )
                         }
 
-                        // Create Deck button
+                        // Create Deck button (48.dp height touch target)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = ToriiOrange,
                             modifier = Modifier
-                                .height(44.dp)
+                                .height(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .liquidGlassRim(RoundedCornerShape(14.dp))
                                 .clickable { showCreateDeckDialog = true }
                                 .testTag("create_deck_button")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
+                                modifier = Modifier.padding(horizontal = if (isNarrow) 10.dp else 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
@@ -280,12 +351,14 @@ fun DeckHomeScreen(
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Deck",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = Color.White
-                                )
+                                if (!isNarrow) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Deck",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                }
                             }
                         }
                     }
@@ -400,17 +473,152 @@ fun DeckHomeScreen(
                 }
             }
 
-            // 3. Category Filter Row
-            item(key = "category_filters") {
+            // 2b. Personalized Recommendation Strip (from user's cloud onboarding profile)
+            val recommendedDeck = data.decks.firstOrNull { it.id == onboardingProfile.recommendedDeckId }
+            if (onboardingProfile.completed && recommendedDeck != null) {
+                item(key = "personalized_recommendation", contentType = "recommendation") {
+                    val recAccent = recommendedDeck.accent.primaryColor()
+                    val recCounts = data.deckCounts[recommendedDeck.id] ?: DeckDueCounts(0, 0, 0, 0, 0)
+                    val recProgress = if (recCounts.totalCards > 0) {
+                        recCounts.studiedCount.toFloat() / recCounts.totalCards.toFloat()
+                    } else 0f
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = recAccent.copy(alpha = if (isDarkTheme) 0.14f else 0.09f),
+                        border = BorderStroke(1.2.dp, recAccent.copy(alpha = 0.38f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_recommended_deck_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = recAccent.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = "PILIHAN UNTUKMU • ${onboardingProfile.goal.badge}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = recAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = recommendedDeck.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${recCounts.dueTotal} kartu siap • ${recCounts.masteredCount}/${recCounts.totalCards} matang",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = recAccent,
+                                        modifier = Modifier
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { onStartDeckStudy(recommendedDeck.id, false) }
+                                            .testTag("home_recommended_start_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = "Mulai deck rekomendasi",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(3.dp))
+                                            Text(
+                                                text = "Mulai",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "Ubah fokus",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = recAccent,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(onClick = onEditLearningProfile)
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .testTag("home_edit_learning_profile")
+                                    )
+                                }
+                            }
+
+                            LinearProgressIndicator(
+                                progress = { recProgress.coerceIn(0f, 1f) },
+                                color = recAccent,
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Category Filter Row (Personalized Fokusmu chip first!)
+            item(key = "category_filters", contentType = "filters") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (onboardingProfile.completed && onboardingProfile.focusCategories.isNotEmpty()) {
+                        FilterChip(
+                            selected = selectedCategory == null && filterScope == LobbyFilterScope.FOCUS,
+                            onClick = {
+                                selectedCategory = null
+                                filterScope = LobbyFilterScope.FOCUS
+                            },
+                            label = { Text("Fokusmu ($focusDeckCount)") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ToriiOrange.copy(alpha = 0.16f),
+                                selectedLabelColor = ToriiOrange
+                            )
+                        )
+                    }
                     FilterChip(
-                        selected = selectedCategory == null,
-                        onClick = { selectedCategory = null },
+                        selected = selectedCategory == null && filterScope == LobbyFilterScope.ALL,
+                        onClick = {
+                            selectedCategory = null
+                            filterScope = LobbyFilterScope.ALL
+                        },
                         label = { Text("Semua (${data.decks.size})") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ToriiOrange.copy(alpha = 0.16f),
@@ -418,11 +626,7 @@ fun DeckHomeScreen(
                         )
                     )
                     DeckCategory.entries.forEach { cat ->
-                        val count = if (cat == DeckCategory.CUSTOM) {
-                            data.decks.count { it.isCustom }
-                        } else {
-                            data.decks.count { it.category == cat }
-                        }
+                        val count = data.categoryDeckCounts[cat] ?: 0
                         FilterChip(
                             selected = selectedCategory == cat,
                             onClick = { selectedCategory = cat },
@@ -479,14 +683,18 @@ fun DeckHomeScreen(
                         }
                     }
                 }
-            } else if (useTwoColumns) {
-                val rows = filteredDecks.chunked(2)
-                items(rows, key = { row -> row.joinToString("_") { it.id } }) { pair ->
+            } else if (gridColumns > 1) {
+                val rows = filteredDecks.chunked(gridColumns)
+                items(
+                    items = rows,
+                    key = { row -> row.joinToString("_") { it.id } },
+                    contentType = { "deck_grid_row" }
+                ) { rowItems ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        pair.forEach { deck ->
+                        rowItems.forEach { deck ->
                             val counts = data.deckCounts[deck.id] ?: DeckDueCounts(0, 0, 0, 0, 0)
                             Box(modifier = Modifier.weight(1f)) {
                                 AnkiDeckCard(
@@ -502,11 +710,17 @@ fun DeckHomeScreen(
                                 )
                             }
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        repeat(gridColumns - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
             } else {
-                items(filteredDecks, key = { it.id }) { deck ->
+                items(
+                    items = filteredDecks,
+                    key = { it.id },
+                    contentType = { "deck_card" }
+                ) { deck ->
                     val counts = data.deckCounts[deck.id] ?: DeckDueCounts(0, 0, 0, 0, 0)
                     AnkiDeckCard(
                         deck = deck,
@@ -618,7 +832,6 @@ private fun AnkiDeckCard(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))

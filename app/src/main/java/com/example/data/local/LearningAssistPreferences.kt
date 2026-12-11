@@ -1,6 +1,8 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
+import com.example.data.anki.DeckCategory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,20 +13,159 @@ private const val KEY_REMINDER_HOUR = "streak_reminder_hour"
 private const val KEY_REMINDER_MINUTE = "streak_reminder_minute"
 private const val KEY_THEME_MODE = "app_theme_mode"
 
+private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
+private const val KEY_ONBOARDING_NICKNAME = "onboarding_nickname"
+private const val KEY_ONBOARDING_GOAL = "onboarding_goal"
+private const val KEY_ONBOARDING_LEVEL = "onboarding_level"
+private const val KEY_ONBOARDING_FOCUS = "onboarding_focus_categories"
+private const val KEY_ONBOARDING_DAILY_GOAL = "onboarding_daily_goal"
+private const val KEY_ONBOARDING_FURIGANA = "onboarding_prefer_furigana"
+private const val KEY_ONBOARDING_ROMAJI = "onboarding_prefer_romaji"
+private const val KEY_ONBOARDING_WANTS_REMINDER = "onboarding_wants_reminder"
+private const val KEY_ONBOARDING_REMINDER_HOUR = "onboarding_reminder_hour"
+private const val KEY_ONBOARDING_REMINDER_MINUTE = "onboarding_reminder_minute"
+
 enum class AppThemeMode {
     SYSTEM,
     LIGHT,
     DARK
 }
 
+@Immutable
 data class ReminderSettings(
     val enabled: Boolean = false,
     val hour: Int = 19,
     val minute: Int = 0
 )
 
+enum class LearningGoal(
+    val title: String,
+    val subtitle: String,
+    val badge: String
+) {
+    WORK_IRODORI(
+        title = "Kerja & Hidup di Jepang",
+        subtitle = "Fokus kosakata Irodori 入門, percakapan kerja & aktivitas harian",
+        badge = "Irodori / SSW"
+    ),
+    JLPT_PREP(
+        title = "Persiapan Ujian JLPT N5–N4",
+        subtitle = "Kuasai Kanji, Kotoba, dan pola Bunpou inti secara terstruktur",
+        badge = "JLPT N5–N4"
+    ),
+    FROM_ZERO(
+        title = "Pemula Total dari Nol",
+        subtitle = "Mulai bertahap dari Hiragana, Katakana, dan ungkapan dasar",
+        badge = "Mulai dari 0"
+    ),
+    HOBBY_TRAVEL(
+        title = "Hobi, Anime & Traveling",
+        subtitle = "Hafal kotoba populer, makanan, transportasi, dan belanja",
+        badge = "Hobi & Wisata"
+    )
+}
+
+enum class JapaneseLevel(
+    val title: String,
+    val subtitle: String,
+    val shortLabel: String,
+    val defaultFurigana: Boolean,
+    val defaultRomaji: Boolean
+) {
+    ABSOLUTE_BEGINNER(
+        title = "Baru Mulai (Belum hafal Kana)",
+        subtitle = "Tampilkan Furigana & Romaji agar mudah membaca setiap kartu",
+        shortLabel = "Pemula 0",
+        defaultFurigana = true,
+        defaultRomaji = true
+    ),
+    BASIC_KANA(
+        title = "Bisa Baca Hiragana / Katakana",
+        subtitle = "Tampilkan Furigana tanpa Romaji supaya mata makin terbiasa",
+        shortLabel = "Dasar Kana",
+        defaultFurigana = true,
+        defaultRomaji = false
+    ),
+    JLPT_N5(
+        title = "Level Dasar (JLPT N5 / Irodori)",
+        subtitle = "Fokus memperkaya Kanji, Kotoba harian, dan pola kalimat",
+        shortLabel = "JLPT N5",
+        defaultFurigana = true,
+        defaultRomaji = false
+    ),
+    INTERMEDIATE_N4(
+        title = "Menengah (N4 / Mode Tantangan)",
+        subtitle = "Sembunyikan Furigana & Romaji di depan kartu untuk uji ingatan murni",
+        shortLabel = "Menengah N4",
+        defaultFurigana = false,
+        defaultRomaji = false
+    )
+}
+
+@Immutable
+data class UserOnboardingProfile(
+    val completed: Boolean = false,
+    val nickname: String = "",
+    val goal: LearningGoal = LearningGoal.WORK_IRODORI,
+    val level: JapaneseLevel = JapaneseLevel.BASIC_KANA,
+    val focusCategories: Set<DeckCategory> = setOf(DeckCategory.IRODORI, DeckCategory.KOTOBA),
+    val dailyCardGoal: Int = 20,
+    val preferFurigana: Boolean = true,
+    val preferRomaji: Boolean = false,
+    val wantsReminder: Boolean = false,
+    val reminderHour: Int = 20,
+    val reminderMinute: Int = 0
+) {
+    val recommendedDeckId: String
+        get() = when {
+            level == JapaneseLevel.ABSOLUTE_BEGINNER ||
+                (DeckCategory.KANA in focusCategories && goal == LearningGoal.FROM_ZERO) ->
+                "deck_hiragana"
+            goal == LearningGoal.WORK_IRODORI && DeckCategory.IRODORI in focusCategories ->
+                "deck_irodori_01"
+            level == JapaneseLevel.INTERMEDIATE_N4 && DeckCategory.KANJI in focusCategories ->
+                "deck_kanji_n4"
+            level == JapaneseLevel.INTERMEDIATE_N4 ->
+                "deck_kotoba_n4"
+            goal == LearningGoal.JLPT_PREP && DeckCategory.KANJI in focusCategories ->
+                "deck_kanji_n5"
+            goal == LearningGoal.JLPT_PREP && DeckCategory.BUNPOU in focusCategories ->
+                "deck_bunpou"
+            DeckCategory.IRODORI in focusCategories ->
+                "deck_irodori_01"
+            DeckCategory.KANJI in focusCategories ->
+                "deck_kanji_n5"
+            DeckCategory.BUNPOU in focusCategories ->
+                "deck_bunpou"
+            DeckCategory.KANA in focusCategories ->
+                "deck_hiragana"
+            else ->
+                "deck_kotoba_n5"
+        }
+
+    val recommendedDeckLabel: String
+        get() = when (recommendedDeckId) {
+            "deck_hiragana" -> "Hiragana Lengkap (あ–ん)"
+            "deck_irodori_01" -> "Irodori 入門 • Bab 1"
+            "deck_kanji_n4" -> "Kanji JLPT N4 Menengah"
+            "deck_kotoba_n4" -> "Kotoba N4 Kehidupan & Kerja"
+            "deck_kanji_n5" -> "Kanji JLPT N5 Dasar"
+            "deck_bunpou" -> "Bunpou & Pola Kalimat N5–N4"
+            else -> "Kotoba N5 Esensial"
+        }
+
+    val estimatedMinutesLabel: String
+        get() = when {
+            dailyCardGoal <= 10 -> "~3 menit / hari"
+            dailyCardGoal <= 20 -> "~7 menit / hari"
+            dailyCardGoal <= 35 -> "~12 menit / hari"
+            else -> "~18 menit / hari"
+        }
+}
+
 /**
- * Local preferences store for app theme mode and daily SRS review reminder configuration.
+ * Local preferences store for app theme mode, daily SRS review reminders,
+ * and interactive onboarding personalization profile.
  */
 class LearningAssistPreferences(context: Context) {
 
@@ -35,6 +176,9 @@ class LearningAssistPreferences(context: Context) {
 
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
+
+    private val _onboardingProfile = MutableStateFlow(loadOnboardingProfile())
+    val onboardingProfile: StateFlow<UserOnboardingProfile> = _onboardingProfile.asStateFlow()
 
     private fun loadReminderSettings(): ReminderSettings = ReminderSettings(
         enabled = prefs.getBoolean(KEY_REMINDER_ENABLED, false),
@@ -64,5 +208,61 @@ class LearningAssistPreferences(context: Context) {
     fun saveThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _themeMode.value = mode
+    }
+
+    private fun loadOnboardingProfile(): UserOnboardingProfile {
+        val completed = prefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
+        val nickname = prefs.getString(KEY_ONBOARDING_NICKNAME, "").orEmpty()
+        val goalName = prefs.getString(KEY_ONBOARDING_GOAL, LearningGoal.WORK_IRODORI.name)
+        val levelName = prefs.getString(KEY_ONBOARDING_LEVEL, JapaneseLevel.BASIC_KANA.name)
+        val focusRaw = prefs.getString(KEY_ONBOARDING_FOCUS, "IRODORI,KOTOBA").orEmpty()
+        val parsedFocus = focusRaw
+            .split(",")
+            .mapNotNull { token -> DeckCategory.entries.firstOrNull { it.name == token.trim() } }
+            .filter { it != DeckCategory.CUSTOM }
+            .toSet()
+            .ifEmpty { setOf(DeckCategory.IRODORI, DeckCategory.KOTOBA) }
+
+        return UserOnboardingProfile(
+            completed = completed,
+            nickname = nickname,
+            goal = LearningGoal.entries.firstOrNull { it.name == goalName } ?: LearningGoal.WORK_IRODORI,
+            level = JapaneseLevel.entries.firstOrNull { it.name == levelName } ?: JapaneseLevel.BASIC_KANA,
+            focusCategories = parsedFocus,
+            dailyCardGoal = prefs.getInt(KEY_ONBOARDING_DAILY_GOAL, 20).coerceIn(10, 100),
+            preferFurigana = prefs.getBoolean(KEY_ONBOARDING_FURIGANA, true),
+            preferRomaji = prefs.getBoolean(KEY_ONBOARDING_ROMAJI, false),
+            wantsReminder = prefs.getBoolean(KEY_ONBOARDING_WANTS_REMINDER, false),
+            reminderHour = prefs.getInt(KEY_ONBOARDING_REMINDER_HOUR, 20).coerceIn(0, 23),
+            reminderMinute = prefs.getInt(KEY_ONBOARDING_REMINDER_MINUTE, 0).coerceIn(0, 59)
+        )
+    }
+
+    fun saveOnboardingProfile(profile: UserOnboardingProfile) {
+        val clean = profile.copy(
+            completed = true,
+            nickname = profile.nickname.trim().take(40),
+            focusCategories = profile.focusCategories
+                .filter { it != DeckCategory.CUSTOM }
+                .toSet()
+                .ifEmpty { setOf(DeckCategory.IRODORI) },
+            dailyCardGoal = profile.dailyCardGoal.coerceIn(10, 100),
+            reminderHour = profile.reminderHour.coerceIn(0, 23),
+            reminderMinute = profile.reminderMinute.coerceIn(0, 59)
+        )
+        prefs.edit()
+            .putBoolean(KEY_ONBOARDING_COMPLETED, true)
+            .putString(KEY_ONBOARDING_NICKNAME, clean.nickname)
+            .putString(KEY_ONBOARDING_GOAL, clean.goal.name)
+            .putString(KEY_ONBOARDING_LEVEL, clean.level.name)
+            .putString(KEY_ONBOARDING_FOCUS, clean.focusCategories.joinToString(",") { it.name })
+            .putInt(KEY_ONBOARDING_DAILY_GOAL, clean.dailyCardGoal)
+            .putBoolean(KEY_ONBOARDING_FURIGANA, clean.preferFurigana)
+            .putBoolean(KEY_ONBOARDING_ROMAJI, clean.preferRomaji)
+            .putBoolean(KEY_ONBOARDING_WANTS_REMINDER, clean.wantsReminder)
+            .putInt(KEY_ONBOARDING_REMINDER_HOUR, clean.reminderHour)
+            .putInt(KEY_ONBOARDING_REMINDER_MINUTE, clean.reminderMinute)
+            .apply()
+        _onboardingProfile.value = clean
     }
 }

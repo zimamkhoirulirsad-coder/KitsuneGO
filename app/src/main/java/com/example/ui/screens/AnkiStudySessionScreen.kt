@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -128,6 +129,8 @@ fun AnkiStudySessionScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         val metrics = computeResponsiveMetrics(maxWidth, maxHeight)
+        val useLandscapeSplit = maxWidth >= 640.dp && metrics.isShortHeight
+        val isNarrow = maxWidth < 360.dp
 
         Column(
             modifier = Modifier
@@ -138,7 +141,7 @@ fun AnkiStudySessionScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 8.dp, vertical = if (metrics.isShortHeight) 2.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -163,7 +166,7 @@ fun AnkiStudySessionScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 6.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
@@ -191,7 +194,7 @@ fun AnkiStudySessionScreen(
                     },
                     enabled = session.canUndo,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("anki_undo_button")
                 ) {
                     Icon(
@@ -207,7 +210,7 @@ fun AnkiStudySessionScreen(
                         onToggleReverseMode()
                     },
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .testTag("anki_reverse_toggle")
                 ) {
                     Icon(
@@ -222,7 +225,7 @@ fun AnkiStudySessionScreen(
                         showFurigana = !showFurigana
                         showRomaji = showFurigana
                     },
-                    modifier = Modifier.size(44.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (showFurigana) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
@@ -232,134 +235,229 @@ fun AnkiStudySessionScreen(
                 }
             }
 
-            // Mode indicator pill
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = metrics.horizontalPadding),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (session.reverseMode) "Mode: Indonesia → Jepang" else "Mode: Jepang → Indonesia",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Diulas: ${session.reviewedCount} • Sisa: ${session.queue.size}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            if (!metrics.isShortHeight) {
+                // Mode indicator pill
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = metrics.horizontalPadding),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (session.reverseMode) "Mode: Indonesia → Jepang" else "Mode: Jepang → Indonesia",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Diulas: ${session.reviewedCount} • Sisa: ${session.queue.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            // 2. Centerpiece 3D Flip Flashcard
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = metrics.horizontalPadding)
-            ) {
-                AnimatedContent(
-                    targetState = card.id,
-                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
-                    label = "anki_card_transition"
-                ) { _ ->
-                    AnkiFlipCard(
-                        card = card,
-                        isRevealed = session.isRevealed,
-                        reverseMode = session.reverseMode,
-                        showFurigana = showFurigana,
-                        showRomaji = showRomaji,
-                        srsState = currentSrs?.state ?: CardSrsState.NEW,
-                        onTapCard = {
-                            if (!session.isRevealed) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onRevealAnswer()
+            val cardContent: @Composable (Modifier) -> Unit = { cardModifier ->
+                Box(modifier = cardModifier) {
+                    AnimatedContent(
+                        targetState = card.id,
+                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(100)) },
+                        label = "anki_card_transition"
+                    ) { _ ->
+                        AnkiFlipCard(
+                            card = card,
+                            isRevealed = session.isRevealed,
+                            reverseMode = session.reverseMode,
+                            showFurigana = showFurigana,
+                            showRomaji = showRomaji,
+                            isCompactHeight = metrics.isShortHeight,
+                            srsState = currentSrs?.state ?: CardSrsState.NEW,
+                            onTapCard = {
+                                if (!session.isRevealed) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRevealAnswer()
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            // 3. Bottom Action Area: Show Answer OR 4-Button Anki SM-2 Grading Bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp)
-            ) {
-                if (!session.isRevealed) {
-                    Tactile3DButton(
-                        text = "Tampilkan Jawaban",
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onRevealAnswer()
-                        },
-                        containerColor = SoraBlue,
-                        shadowColor = SoraBlueDark,
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "anki_show_answer_button"
+            if (useLandscapeSplit) {
+                // Ergonomic split view for landscape phones: card on left, actions on right
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = metrics.horizontalPadding, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    cardContent(
+                        Modifier
+                            .weight(1.3f)
+                            .fillMaxHeight()
                     )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(0.75f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        AnkiGradeButton(
-                            grade = AnkiGrade.AGAIN,
-                            intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.AGAIN),
-                            containerColor = SakuraCoral,
-                            shadowColor = SakuraCoralDark,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onGrade(AnkiGrade.AGAIN)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("anki_grade_again")
-                        )
-                        AnkiGradeButton(
-                            grade = AnkiGrade.HARD,
-                            intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.HARD),
-                            containerColor = ToriiOrange,
-                            shadowColor = ToriiOrangeDark,
+                        if (!session.isRevealed) {
+                            Tactile3DButton(
+                                text = "Tampilkan Jawaban",
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onRevealAnswer()
+                                },
+                                containerColor = SoraBlue,
+                                shadowColor = SoraBlueDark,
+                                modifier = Modifier.fillMaxWidth(),
+                                testTag = "anki_show_answer_button"
+                            )
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AnkiGradeButton(
+                                        grade = AnkiGrade.AGAIN,
+                                        intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.AGAIN),
+                                        containerColor = SakuraCoral,
+                                        shadowColor = SakuraCoralDark,
+                                        compact = true,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            onGrade(AnkiGrade.AGAIN)
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("anki_grade_again")
+                                    )
+                                    AnkiGradeButton(
+                                        grade = AnkiGrade.HARD,
+                                        intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.HARD),
+                                        containerColor = ToriiOrange,
+                                        shadowColor = ToriiOrangeDark,
+                                        compact = true,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onGrade(AnkiGrade.HARD)
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("anki_grade_hard")
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AnkiGradeButton(
+                                        grade = AnkiGrade.GOOD,
+                                        intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.GOOD),
+                                        containerColor = MatchaGreen,
+                                        shadowColor = MatchaGreenDark,
+                                        compact = true,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onGrade(AnkiGrade.GOOD)
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("anki_grade_good")
+                                    )
+                                    AnkiGradeButton(
+                                        grade = AnkiGrade.EASY,
+                                        intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.EASY),
+                                        containerColor = SoraBlue,
+                                        shadowColor = SoraBlueDark,
+                                        compact = true,
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onGrade(AnkiGrade.EASY)
+                                        },
+                                        modifier = Modifier.weight(1f).testTag("anki_grade_easy")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Standard vertical study layout (portrait phones & tablets)
+                cardContent(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = metrics.horizontalPadding)
+                )
+
+                Spacer(Modifier.height(if (metrics.isShortHeight) 8.dp else 14.dp))
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = metrics.horizontalPadding, vertical = if (metrics.isShortHeight) 6.dp else 12.dp)
+                ) {
+                    if (!session.isRevealed) {
+                        Tactile3DButton(
+                            text = "Tampilkan Jawaban",
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onGrade(AnkiGrade.HARD)
+                                onRevealAnswer()
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("anki_grade_hard")
-                        )
-                        AnkiGradeButton(
-                            grade = AnkiGrade.GOOD,
-                            intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.GOOD),
-                            containerColor = MatchaGreen,
-                            shadowColor = MatchaGreenDark,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onGrade(AnkiGrade.GOOD)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("anki_grade_good")
-                        )
-                        AnkiGradeButton(
-                            grade = AnkiGrade.EASY,
-                            intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.EASY),
                             containerColor = SoraBlue,
                             shadowColor = SoraBlueDark,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onGrade(AnkiGrade.EASY)
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("anki_grade_easy")
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "anki_show_answer_button"
                         )
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 5.dp else 8.dp)
+                        ) {
+                            AnkiGradeButton(
+                                grade = AnkiGrade.AGAIN,
+                                intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.AGAIN),
+                                containerColor = SakuraCoral,
+                                shadowColor = SakuraCoralDark,
+                                compact = isNarrow,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onGrade(AnkiGrade.AGAIN)
+                                },
+                                modifier = Modifier.weight(1f).testTag("anki_grade_again")
+                            )
+                            AnkiGradeButton(
+                                grade = AnkiGrade.HARD,
+                                intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.HARD),
+                                containerColor = ToriiOrange,
+                                shadowColor = ToriiOrangeDark,
+                                compact = isNarrow,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onGrade(AnkiGrade.HARD)
+                                },
+                                modifier = Modifier.weight(1f).testTag("anki_grade_hard")
+                            )
+                            AnkiGradeButton(
+                                grade = AnkiGrade.GOOD,
+                                intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.GOOD),
+                                containerColor = MatchaGreen,
+                                shadowColor = MatchaGreenDark,
+                                compact = isNarrow,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onGrade(AnkiGrade.GOOD)
+                                },
+                                modifier = Modifier.weight(1f).testTag("anki_grade_good")
+                            )
+                            AnkiGradeButton(
+                                grade = AnkiGrade.EASY,
+                                intervalLabel = AnkiSrsEngine.previewIntervalLabel(currentSrs, card.id, AnkiGrade.EASY),
+                                containerColor = SoraBlue,
+                                shadowColor = SoraBlueDark,
+                                compact = isNarrow,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onGrade(AnkiGrade.EASY)
+                                },
+                                modifier = Modifier.weight(1f).testTag("anki_grade_easy")
+                            )
+                        }
                     }
                 }
             }
@@ -374,12 +472,13 @@ private fun AnkiFlipCard(
     reverseMode: Boolean,
     showFurigana: Boolean,
     showRomaji: Boolean,
+    isCompactHeight: Boolean,
     srsState: CardSrsState,
     onTapCard: () -> Unit
 ) {
     val rotation by animateFloatAsState(
         targetValue = if (isRevealed) 180f else 0f,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "anki_card_flip_rotation"
     )
     val showingBack = rotation >= 90f
@@ -391,7 +490,7 @@ private fun AnkiFlipCard(
             width = 1.8.dp,
             color = if (showingBack) MatchaGreen.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline
         ),
-        shadowElevation = 4.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -407,7 +506,7 @@ private fun AnkiFlipCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp),
+                    .padding(if (isCompactHeight) 14.dp else 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -424,6 +523,8 @@ private fun AnkiFlipCard(
                             text = card.tag.ifBlank { card.category.labelId },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = ToriiOrange,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
@@ -447,10 +548,10 @@ private fun AnkiFlipCard(
                         }
 
                         val frontFontSize = when {
-                            card.front.length <= 2 -> 84.sp
-                            card.front.length <= 5 -> 44.sp
-                            card.front.length <= 10 -> 32.sp
-                            else -> 24.sp
+                            card.front.length <= 2 -> if (isCompactHeight) 56.sp else 84.sp
+                            card.front.length <= 5 -> if (isCompactHeight) 34.sp else 44.sp
+                            card.front.length <= 10 -> if (isCompactHeight) 26.sp else 32.sp
+                            else -> if (isCompactHeight) 20.sp else 24.sp
                         }
                         Text(
                             text = card.front,
@@ -734,31 +835,43 @@ private fun AnkiGradeButton(
     containerColor: Color,
     shadowColor: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Box(
         modifier = modifier
-            .height(66.dp)
+            .height(if (compact) 58.dp else 66.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(shadowColor)
             .padding(bottom = 4.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(containerColor)
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = intervalLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
                 color = Color.White.copy(alpha = 0.92f),
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = grade.labelId,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = if (compact) 12.sp else 14.sp,
+                    fontWeight = FontWeight.ExtraBold
+                ),
                 color = Color.White,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

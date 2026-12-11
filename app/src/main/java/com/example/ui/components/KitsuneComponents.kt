@@ -125,12 +125,12 @@ fun Tactile3DButton(
                 .clip(RoundedCornerShape(18.dp))
                 .background(effectiveShadow)
         )
-        // Top interactive face
+        // Top interactive face (GPU translationY avoids relayout on every animation frame)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = depth)
-                .offset(y = pressOffset)
+                .graphicsLayer { translationY = pressOffset.toPx() }
                 .heightIn(min = 49.dp)
                 .clip(RoundedCornerShape(18.dp))
                 .background(effectiveContainer)
@@ -172,7 +172,7 @@ fun Tactile3DButton(
 
 /**
  * Tactile Washi card with crisp border, bottom bevel shadow, and responsive spring press feel
- * whenever [onClick] is provided.
+ * whenever [onClick] is provided. Static cards (onClick == null) skip animation/interaction overhead.
  */
 @Composable
 fun TactileCard(
@@ -183,17 +183,44 @@ fun TactileCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+
+    if (onClick == null) {
+        Box(modifier = modifier) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(top = 4.dp)
+                    .clip(shape)
+                    .background(borderColor)
+            )
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
+                shape = shape,
+                color = containerColor,
+                border = BorderStroke(1.5.dp, borderColor)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    content = content
+                )
+            }
+        }
+        return
+    }
+
     val haptic = LocalHapticFeedback.current
-    val shape = RoundedCornerShape(cornerRadius)
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressOffset by animateDpAsState(
-        targetValue = if (onClick != null && isPressed) 3.dp else 0.dp,
+        targetValue = if (isPressed) 3.dp else 0.dp,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 750f),
         label = "card_press_offset"
     )
     val pressScale by animateFloatAsState(
-        targetValue = if (onClick != null && isPressed) 0.985f else 1.0f,
+        targetValue = if (isPressed) 0.985f else 1.0f,
         animationSpec = spring(dampingRatio = 0.7f, stiffness = 700f),
         label = "card_press_scale"
     )
@@ -215,19 +242,13 @@ fun TactileCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 4.dp)
-                .offset(y = pressOffset)
-                .then(
-                    if (onClick != null) {
-                        Modifier.clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onClick()
-                            }
-                        )
-                    } else {
-                        Modifier
+                .graphicsLayer { translationY = pressOffset.toPx() }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
                     }
                 ),
             shape = shape,
