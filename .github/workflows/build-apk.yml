@@ -71,7 +71,7 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew ${{ steps.signing.outputs.task }} --stacktrace 2>&1 | tee build.log || {
-            tail -n 60 build.log | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E "FAILURE|What went wrong|error:|Exception|Could not|failed|Caused by" build.log | head -n 8 | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::$line"; done
             exit 1
           }
 
