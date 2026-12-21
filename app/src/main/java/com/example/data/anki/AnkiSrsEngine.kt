@@ -288,7 +288,8 @@ object AnkiSrsEngine {
         shuffleOrder: Boolean = true,
         random: kotlin.random.Random = SecureKotlinRandom
     ): List<FlashcardItem> {
-        val eligible = if (buriedCardIds.isEmpty()) cards else cards.filter { it.id !in buriedCardIds }
+        val eligible = (if (buriedCardIds.isEmpty()) cards else cards.filter { it.id !in buriedCardIds })
+            .distinctBy { it.id }
         if (eligible.isEmpty()) return emptyList()
         if (cramMode) return shuffleQueue(eligible, random).take(30)
 
@@ -322,33 +323,57 @@ object AnkiSrsEngine {
      * [AnkiGrade.GOOD]) return a valid insertion index so the card always reappears until
      * every card in the session has been marked Mudah.
      *
-     * For [AnkiGrade.AGAIN], the card is reinserted far away at a random position scaled
-     * to [remainingSize]:
-     * - remainingSize <= 0 -> 0 (only card left in session)
-     * - remainingSize in 1..4 -> remainingSize (as far as possible, never next card)
-     * - remainingSize >= 5 -> random in [minOf(n, maxOf(4, ceil(n * 0.5))), n]
+     * Spacing scales proportionally with [remainingSize] so cards never loop closely
+     * together in large (50+) sessions:
+     * - [AnkiGrade.AGAIN]: returns sooner than HARD/GOOD, in [max(4, ceil(n * 0.25)), ceil(n * 0.50)]
+     * - [AnkiGrade.HARD]: returns in [max(5, ceil(n * 0.40)), ceil(n * 0.65)]
+     * - [AnkiGrade.GOOD]: returns rarely, far back in [max(7, ceil(n * 0.75)), n]
+     * - [AnkiGrade.EASY]: returns `null` (card leaves session permanently)
+     *
+     * When [unseenCount] > 0, the card is also placed after all remaining unseen cards so
+     * every card in the session gets a turn before any card repeats. Within the repeat zone
+     * after unseen cards, AGAIN stays toward the front, HARD in the middle, and GOOD at the
+     * far back.
      */
     fun requeueIndexUntilEasy(
         grade: AnkiGrade,
         remainingSize: Int,
+        unseenCount: Int = 0,
         random: kotlin.random.Random = SecureKotlinRandom
     ): Int? {
         if (grade == AnkiGrade.EASY) return null
         if (remainingSize <= 0) return 0
-        val spacing = when (grade) {
-            AnkiGrade.AGAIN -> {
-                val minDistance = maxOf(4, ceil(remainingSize * 0.5).toInt())
-                    .coerceAtMost(remainingSize)
-                if (minDistance >= remainingSize) {
-                    remainingSize
-                } else {
-                    random.nextInt(minDistance, remainingSize + 1)
-                }
-            }
-            AnkiGrade.HARD -> random.nextInt(3, 5)  // 3..4 cards away
-            AnkiGrade.GOOD -> random.nextInt(5, 8)  // 5..7 cards away
+
+        val n = remainingSize
+        val (rawBaseMin, rawBaseMax) = when (grade) {
+            AnkiGrade.AGAIN -> maxOf(4, ceil(n * 0.25).toInt()) to maxOf(4, ceil(n * 0.50).toInt())
+            AnkiGrade.HARD -> maxOf(5, ceil(n * 0.40).toInt()) to maxOf(5, ceil(n * 0.65).toInt())
+            AnkiGrade.GOOD -> maxOf(7, ceil(n * 0.75).toInt()) to n
             AnkiGrade.EASY -> return null
         }
-        return spacing.coerceIn(1, remainingSize)
+        val baseMin = rawBaseMin.coerceIn(1, n)
+        val baseMax = rawBaseMax.coerceIn(baseMin, n)
+
+        val clampedUnseen = unseenCount.coerceIn(0, n)
+        val (effectiveMin, effectiveMax) = if (clampedUnseen > 0) {
+            val seenInQueue = (n - clampedUnseen).coerceAtLeast(0)
+            val (zoneMin, zoneMax) = when (grade) {
+                AnkiGrade.AGAIN -> clampedUnseen to (clampedUnseen + seenInQueue / 2)
+                AnkiGrade.HARD -> (clampedUnseen + seenInQueue / 4) to (clampedUnseen + (seenInQueue * 3) / 4)
+                AnkiGrade.GOOD -> (clampedUnseen + (seenInQueue * 3) / 4) to n
+                AnkiGrade.EASY -> return null
+            }
+            val minIdx = maxOf(baseMin, zoneMin).coerceIn(1, n)
+            val maxIdx = maxOf(minIdx, maxOf(baseMax, zoneMax)).coerceIn(minIdx, n)
+            minIdx to maxIdx
+        } else {
+            baseMin to baseMax
+        }
+
+        return if (effectiveMin >= effectiveMax) {
+            effectiveMin
+        } else {
+            random.nextInt(effectiveMin, effectiveMax + 1)
+        }
     }
 }

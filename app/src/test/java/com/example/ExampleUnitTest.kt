@@ -128,48 +128,172 @@ class ExampleUnitTest {
     assertEquals(null, AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.EASY, remainingSize = 0, random = rng))
     assertEquals(null, AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.EASY, remainingSize = 10, random = rng))
 
-    // AGAIN must place the card far away (at least max(4, ceil(n * 0.5)) capped at n), never immediately next
-    val smallCases = listOf(
-      1 to 1,
-      2 to 2,
-      3 to 3,
-      4 to 4,
-      5 to 4,
-      6 to 4,
-      10 to 5,
-      19 to 10,
-      20 to 10,
-      40 to 20
-    )
-    for ((remaining, expectedMin) in smallCases) {
-      val positions = (0 until 100).map {
-        AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.AGAIN, remainingSize = remaining, random = Random(100 + it))!!
-      }
-      assertTrue(
-        "AGAIN for remaining=$remaining must never return 0",
-        positions.all { it >= 1 }
-      )
-      assertTrue(
-        "AGAIN for remaining=$remaining must be >= $expectedMin and <= $remaining (got ${positions.min()}..${positions.max()})",
-        positions.all { it in expectedMin..remaining }
-      )
-      if (remaining >= 5) {
-        assertTrue(
-          "AGAIN for remaining=$remaining should vary randomly (got $positions)",
-          positions.toSet().size >= 2
-        )
+    // Ordering check: AGAIN returns sooner than HARD, which returns sooner than GOOD
+    val againPositions = (0 until 200).map {
+      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.AGAIN, remainingSize = 50, random = Random(100 + it))!!
+    }
+    val hardPositions = (0 until 200).map {
+      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.HARD, remainingSize = 50, random = Random(200 + it))!!
+    }
+    val goodPositions = (0 until 200).map {
+      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.GOOD, remainingSize = 50, random = Random(300 + it))!!
+    }
+    // Proportional ranges for remainingSize = 50:
+    // AGAIN: 13..25 (25%..50%), HARD: 20..33 (40%..65%), GOOD: 38..50 (75%..100%)
+    assertTrue("AGAIN for n=50 should be in 13..25 (got ${againPositions.min()}..${againPositions.max()})", againPositions.all { it in 13..25 })
+    assertTrue("HARD for n=50 should be in 20..33 (got ${hardPositions.min()}..${hardPositions.max()})", hardPositions.all { it in 20..33 })
+    assertTrue("GOOD for n=50 should be in 38..50 (got ${goodPositions.min()}..${goodPositions.max()})", goodPositions.all { it in 38..50 })
+    assertTrue("AGAIN average (${againPositions.average()}) should be < HARD average (${hardPositions.average()})", againPositions.average() < hardPositions.average())
+    assertTrue("HARD average (${hardPositions.average()}) should be < GOOD average (${goodPositions.average()})", hardPositions.average() < goodPositions.average())
+    assertTrue("AGAIN should vary randomly", againPositions.toSet().size >= 3)
+    assertTrue("HARD should vary randomly", hardPositions.toSet().size >= 3)
+    assertTrue("GOOD should vary randomly", goodPositions.toSet().size >= 3)
+
+    // Small remaining sizes never return 0 and respect floor spacing
+    for (remaining in 1..4) {
+      for (grade in listOf(AnkiGrade.AGAIN, AnkiGrade.HARD, AnkiGrade.GOOD)) {
+        val pos = AnkiSrsEngine.requeueIndexUntilEasy(grade, remainingSize = remaining, random = Random(remaining))!!
+        assertEquals("Small remaining=$remaining grade=$grade should go to end", remaining, pos)
       }
     }
 
-    // HARD and GOOD keep their existing spacing ranges (3..4 and 5..7)
-    val hardPositions = (0 until 50).map {
-      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.HARD, remainingSize = 20, random = Random(it))!!
+    // With unseenCount > 0, non-EASY cards must always be inserted at or after unseenCount
+    for (grade in listOf(AnkiGrade.AGAIN, AnkiGrade.HARD, AnkiGrade.GOOD)) {
+      val positions = (0 until 50).map {
+        AnkiSrsEngine.requeueIndexUntilEasy(
+          grade = grade,
+          remainingSize = 50,
+          unseenCount = 35,
+          random = Random(500 + it)
+        )!!
+      }
+      assertTrue(
+        "$grade with unseenCount=35 must be placed >= 35 (got ${positions.min()}..${positions.max()})",
+        positions.all { it in 35..50 }
+      )
     }
-    val goodPositions = (0 until 50).map {
-      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.GOOD, remainingSize = 20, random = Random(it))!!
+  }
+
+  @Test
+  fun ankiSrsEngine_fiftyPlusCardSessionSpacingAndFairness() {
+    val cards = AnkiDeckCatalog.builtInCards.take(60)
+    val rng = Random(2026)
+    val queue = AnkiSrsEngine.shuffleQueue(cards, random = rng).toMutableList()
+    val seenIds = mutableSetOf<String>()
+    val easyIds = mutableSetOf<String>()
+    val lastSeenTurn = mutableMapOf<String, Int>()
+    val lastGrade = mutableMapOf<String, AnkiGrade>()
+    val gradeCounts = mutableMapOf<AnkiGrade, Int>()
+    val turnHistory = mutableListOf<String>()
+
+    val goodRepeatGaps = mutableListOf<Int>()
+    val hardRepeatGaps = mutableListOf<Int>()
+    val againRepeatGaps = mutableListOf<Int>()
+
+    // Simulate 160 turns of mixed realistic grading (AGAIN/HARD/GOOD/EASY)
+    val totalTurns = 160
+    for (turn in 0 until totalTurns) {
+      if (queue.isEmpty()) break
+      val card = queue.removeAt(0)
+      turnHistory.add(card.id)
+
+      // EASY cards must never reappear
+      assertFalse("EASY card ${card.id} reappeared at turn $turn", card.id in easyIds)
+
+      // Verify minimum repeat distance whenever a card reappears
+      val prevTurn = lastSeenTurn[card.id]
+      if (prevTurn != null) {
+        val gap = turn - prevTurn
+        val prevGrade = lastGrade[card.id]!!
+        // Never close together (real minimum distance scaled to active queue)
+        val remainingCount = queue.size + 1
+        val minExpectedGap = when (prevGrade) {
+          AnkiGrade.AGAIN -> maxOf(4, kotlin.math.ceil(remainingCount * 0.20).toInt())
+          AnkiGrade.HARD -> maxOf(5, kotlin.math.ceil(remainingCount * 0.30).toInt())
+          AnkiGrade.GOOD -> maxOf(7, kotlin.math.ceil(remainingCount * 0.60).toInt())
+          AnkiGrade.EASY -> Int.MAX_VALUE
+        }
+        assertTrue(
+          "Card ${card.id} (prevGrade=$prevGrade) repeated too soon at turn $turn after turn $prevTurn (gap=$gap, minExpected=$minExpectedGap, remaining=$remainingCount)",
+          gap >= minExpectedGap
+        )
+        when (prevGrade) {
+          AnkiGrade.AGAIN -> againRepeatGaps.add(gap)
+          AnkiGrade.HARD -> hardRepeatGaps.add(gap)
+          AnkiGrade.GOOD -> goodRepeatGaps.add(gap)
+          AnkiGrade.EASY -> {}
+        }
+      }
+
+      // First-pass fairness: simulate realistic grades (25% AGAIN, 25% HARD, 30% GOOD, 20% EASY)
+      val grade = when (val roll = rng.nextInt(100)) {
+        in 0 until 25 -> AnkiGrade.AGAIN
+        in 25 until 50 -> AnkiGrade.HARD
+        in 50 until 80 -> AnkiGrade.GOOD
+        else -> AnkiGrade.EASY
+      }
+      gradeCounts[grade] = (gradeCounts[grade] ?: 0) + 1
+      seenIds.add(card.id)
+      lastSeenTurn[card.id] = turn
+      lastGrade[card.id] = grade
+
+      val unseenCount = queue.count { it.id !in seenIds }
+      val insertAt = AnkiSrsEngine.requeueIndexUntilEasy(
+        grade = grade,
+        remainingSize = queue.size,
+        unseenCount = unseenCount,
+        random = rng
+      )
+      if (insertAt == null) {
+        easyIds.add(card.id)
+      } else {
+        queue.add(insertAt, card)
+      }
     }
-    assertTrue("HARD should stay in 3..4", hardPositions.all { it in 3..4 })
-    assertTrue("GOOD should stay in 5..7", goodPositions.all { it in 5..7 })
+
+    // ALL 60 cards must appear in the first 60 turns before ANY card repeats
+    val firstPass = turnHistory.take(cards.size)
+    assertEquals(
+      "All ${cards.size} unique cards must appear once before any repeats",
+      cards.size,
+      firstPass.toSet().size
+    )
+
+    // No single card may dominate the session
+    val appearances = turnHistory.groupingBy { it }.eachCount()
+    val maxAppearances = appearances.values.maxOrNull() ?: 0
+    val minAppearances = appearances.values.minOrNull() ?: 0
+    assertTrue(
+      "No card should dominate (max=$maxAppearances, min=$minAppearances, counts=${appearances.values.sorted()})",
+      maxAppearances <= 8
+    )
+
+    // GOOD cards must repeat far back (much later than AGAIN on average)
+    assertTrue("Expected AGAIN repeats in simulation", againRepeatGaps.isNotEmpty())
+    assertTrue("Expected HARD repeats in simulation", hardRepeatGaps.isNotEmpty())
+    assertTrue("Expected GOOD repeats in simulation", goodRepeatGaps.isNotEmpty())
+    assertTrue(
+      "GOOD avg gap (${goodRepeatGaps.average()}) must be > AGAIN avg gap (${againRepeatGaps.average()})",
+      goodRepeatGaps.average() > againRepeatGaps.average()
+    )
+    assertTrue(
+      "GOOD avg gap (${goodRepeatGaps.average()}) must be > HARD avg gap (${hardRepeatGaps.average()})",
+      goodRepeatGaps.average() > hardRepeatGaps.average()
+    )
+  }
+
+  @Test
+  fun ankiSrsEngine_buildStudyQueueDeduplicatesInputCards() {
+    val base = AnkiDeckCatalog.builtInCards.take(30)
+    val duplicated = base + base
+    val queue = AnkiSrsEngine.buildStudyQueue(
+      cards = duplicated,
+      progressMap = emptyMap(),
+      maxNewPerSession = 50,
+      random = Random(42)
+    )
+    assertEquals(30, queue.size)
+    assertEquals(30, queue.map { it.id }.toSet().size)
   }
 
   @Test

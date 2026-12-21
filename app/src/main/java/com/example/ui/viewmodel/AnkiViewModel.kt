@@ -137,6 +137,7 @@ data class UndoReviewEntry(
     val previousProgress: CardSrsProgress?,
     val previousQueue: List<FlashcardItem>,
     val previousEasyCardIds: Set<String> = emptySet(),
+    val previousSeenCardIds: Set<String> = emptySet(),
     val wasRemembered: Boolean,
     val wasAgain: Boolean,
     val xpDelta: Int,
@@ -148,6 +149,7 @@ data class ActiveStudySession(
     val deck: FlashcardDeck,
     val queue: List<FlashcardItem>,
     val easyCardIds: Set<String> = emptySet(),
+    val seenCardIds: Set<String> = emptySet(),
     val isRevealed: Boolean = false,
     val reverseMode: Boolean = false,
     val cramMode: Boolean = false,
@@ -1079,8 +1081,16 @@ class AnkiViewModel(
         val nextTodayReviews = (data.todayReviewedCount + 1).coerceAtMost(10000)
 
         val remaining = session.queue.drop(1).toMutableList()
+        val nextSeenCardIds = session.seenCardIds + card.id
+        val unseenCount = remaining.count { it.id !in nextSeenCardIds }
         // Mastery loop: card ONLY leaves the queue once graded EASY ("Mudah").
-        val insertAt = AnkiSrsEngine.requeueIndexUntilEasy(grade, remaining.size)
+        // During the first pass, unseen cards stay ahead so every card gets a turn
+        // before any card repeats.
+        val insertAt = AnkiSrsEngine.requeueIndexUntilEasy(
+            grade = grade,
+            remainingSize = remaining.size,
+            unseenCount = unseenCount
+        )
         if (insertAt != null) {
             remaining.add(insertAt, card)
         }
@@ -1102,6 +1112,7 @@ class AnkiViewModel(
             previousProgress = prevProgress,
             previousQueue = session.queue,
             previousEasyCardIds = session.easyCardIds,
+            previousSeenCardIds = session.seenCardIds,
             wasRemembered = grade.remembered,
             wasAgain = grade == AnkiGrade.AGAIN,
             xpDelta = xpDelta
@@ -1110,6 +1121,7 @@ class AnkiViewModel(
         val updatedSession = session.copy(
             queue = remaining,
             easyCardIds = nextEasyCardIds,
+            seenCardIds = nextSeenCardIds,
             isRevealed = false,
             reviewedCount = session.reviewedCount + 1,
             rememberedCount = session.rememberedCount + if (grade.remembered) 1 else 0,
@@ -1168,6 +1180,7 @@ class AnkiViewModel(
             previousProgress = data.srsProgress[card.id],
             previousQueue = session.queue,
             previousEasyCardIds = session.easyCardIds,
+            previousSeenCardIds = session.seenCardIds,
             wasRemembered = false,
             wasAgain = false,
             xpDelta = 0,
@@ -1175,6 +1188,7 @@ class AnkiViewModel(
         )
         _activeSession.value = session.copy(
             queue = session.queue.drop(1),
+            seenCardIds = session.seenCardIds + card.id,
             isRevealed = false,
             undoHistory = (session.undoHistory + undoEntry).takeLast(15)
         )
@@ -1213,6 +1227,7 @@ class AnkiViewModel(
             ankiStorage.unburyCardToday(last.card.id)
             _activeSession.value = session.copy(
                 queue = last.previousQueue,
+                seenCardIds = last.previousSeenCardIds,
                 isRevealed = false,
                 undoHistory = session.undoHistory.dropLast(1)
             )
@@ -1225,6 +1240,7 @@ class AnkiViewModel(
         _activeSession.value = session.copy(
             queue = last.previousQueue,
             easyCardIds = last.previousEasyCardIds,
+            seenCardIds = last.previousSeenCardIds,
             isRevealed = false,
             reviewedCount = (session.reviewedCount - 1).coerceAtLeast(0),
             rememberedCount = (session.rememberedCount - if (last.wasRemembered) 1 else 0).coerceAtLeast(0),
