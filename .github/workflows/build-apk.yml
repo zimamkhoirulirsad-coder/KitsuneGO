@@ -1,0 +1,95 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform 36
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0" || true
+
+      # Consistent debug signing across runs: cache the generated keystore.
+      # If release secrets exist, they take precedence below.
+      - name: Restore cached debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: kitsunego-debug-keystore-v1
+
+      - name: Prepare signing
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/upload-key.jks" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "task=assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "outdir=app/build/outputs/apk/release" >> "$GITHUB_OUTPUT"
+          else
+            if [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v -keystore debug.keystore -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "task=assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "outdir=app/build/outputs/apk/debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: 1.0.${{ github.run_number }}
+        run: ./gradlew ${{ steps.signing.outputs.task }} --stacktrace
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          cp ${{ steps.signing.outputs.outdir }}/*.apk "dist/KitsuneGo-v1.0.${{ github.run_number }}.apk"
+          ls -lh dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: KitsuneGo v1.0.${{ github.run_number }}
+          files: dist/KitsuneGo-v1.0.${{ github.run_number }}.apk
+          body: |
+            Build otomatis dari commit ${{ github.sha }} (mode: ${{ steps.signing.outputs.mode }}).
+
+            Install/update dari HP: unduh file APK di bawah lalu buka untuk install.
+            Untuk update otomatis, tambahkan repo ini ke aplikasi Obtainium.
+
+            Catatan signing: bila mode debug, APK ditandatangani debug keystore yang di-cache
+            antar-run agar konsisten. Perpindahan pertama dari APK hasil USB/AI Studio mungkin
+            perlu uninstall sekali. Untuk signing release permanen, tambahkan secrets
+            ANDROID_KEYSTORE_BASE64, STORE_PASSWORD, dan KEY_PASSWORD di repo.
