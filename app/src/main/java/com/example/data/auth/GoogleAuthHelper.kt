@@ -39,13 +39,18 @@ fun attemptAutoSignIn(
     onUnauthenticated: () -> Unit,
     scope: CoroutineScope
 ) {
-    if (Firebase.auth.currentUser != null) {
+    if (runCatching { Firebase.auth.currentUser }.getOrNull() != null) {
         onAuthSuccess()
         return
     }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
+        onUnauthenticated()
+        return
+    }
+    if (clientId.isBlank()) {
+        // CI placeholder (google-services.json absent): skip silently to guest flow.
         onUnauthenticated()
         return
     }
@@ -95,6 +100,10 @@ fun onGoogleSignInClicked(
         onAuthError("Konfigurasi Google Sign-In tidak ditemukan (default_web_client_id).")
         return
     }
+    if (clientId.isBlank()) {
+        onAuthError("Google Sign-In belum terkonfigurasi di build ini. Lanjutkan sebagai tamu.")
+        return
+    }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
     val request = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
@@ -137,7 +146,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }

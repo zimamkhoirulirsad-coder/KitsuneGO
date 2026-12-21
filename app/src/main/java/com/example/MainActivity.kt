@@ -193,15 +193,16 @@ fun KitsuneAppRoot(
     onToggleSoundEffects: (Boolean) -> Unit
 ) {
     var showSplash by rememberSaveable { mutableStateOf(true) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember { mutableStateOf(runCatching { Firebase.auth.currentUser }.getOrNull()) }
     val isGuestMode by assistPrefs.isGuestMode.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+        val auth = runCatching { Firebase.auth }.getOrNull()
+        auth?.addAuthStateListener(listener)
+        onDispose { auth?.removeAuthStateListener(listener) }
     }
 
     LaunchedEffect(currentUser, isGuestMode) {
@@ -233,7 +234,7 @@ fun KitsuneAppRoot(
                 AuthScreen(
                     onAuthSuccess = {
                         assistPrefs.setGuestMode(false)
-                        currentUser = Firebase.auth.currentUser
+                        currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
                     },
                     onContinueAsGuest = {
                         assistPrefs.setGuestMode(true)

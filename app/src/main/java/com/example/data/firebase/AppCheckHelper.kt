@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
@@ -22,7 +23,24 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            // google-services.json is injected by AI Studio but is not in the
+            // GitHub repo, so resource-based init returns null in CI builds.
+            // Without a default FirebaseApp, the first Firebase.auth access in
+            // composition throws IllegalStateException and the app force-closes
+            // on launch. Fall back to placeholder options so the app starts,
+            // shows the auth/guest flow, and cloud features fail gracefully
+            // until the real google-services.json is added to the repo.
+            val initialized = FirebaseApp.initializeApp(context)
+            if (initialized == null) {
+                Log.w(TAG, "No Firebase config resources; using placeholder options.")
+                val options = FirebaseOptions.Builder()
+                    .setApplicationId("1:000000000000:android:0000000000000000000000")
+                    .setApiKey("placeholder-api-key")
+                    .setProjectId("kitsunego-placeholder")
+                    .setGcmSenderId("000000000000")
+                    .build()
+                FirebaseApp.initializeApp(context, options)
+            }
         }
 
         if (BuildConfig.DEBUG) {
