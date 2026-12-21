@@ -28,7 +28,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+          packages: 'platform-tools platforms;android-36 platforms;android-36.1 build-tools;36.0.0'
 
       # Consistent debug signing across runs: cache the generated keystore.
       # If release secrets exist, they take precedence below.
@@ -68,7 +68,12 @@ jobs:
         env:
           VERSION_CODE: ${{ github.run_number }}
           VERSION_NAME: 1.0.${{ github.run_number }}
-        run: ./gradlew ${{ steps.signing.outputs.task }} --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew ${{ steps.signing.outputs.task }} --stacktrace 2>&1 | tee build.log || {
+            tail -n 60 build.log | sed 's/%/%25/g' | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
 
       - name: Rename APK
         run: |
