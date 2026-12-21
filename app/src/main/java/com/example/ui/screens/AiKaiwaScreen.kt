@@ -162,18 +162,14 @@ fun AiKaiwaScreen(
 
     var isLiveMode by rememberSaveable { mutableStateOf(false) }
     var showLiveSettingsDialog by rememberSaveable { mutableStateOf(false) }
-    var liveChapter by rememberSaveable { mutableStateOf("Bebas") }
-    var liveLevelName by rememberSaveable { mutableStateOf(learnerContext.japaneseLevel.name) }
-    var liveRoleId by rememberSaveable { mutableStateOf(LiveSenseiRole.FRIENDLY_TUTOR.id) }
     var liveSessionSaved by rememberSaveable { mutableStateOf(false) }
     var liveDraftLine by remember { mutableStateOf<LiveTranscriptLine?>(null) }
+    var liveAutoStarted by rememberSaveable { mutableStateOf(false) }
 
-    val liveSelectedLevel = remember(liveLevelName) {
-        JapaneseLevel.entries.firstOrNull { it.name == liveLevelName } ?: JapaneseLevel.BASIC_KANA
-    }
-    val liveSelectedRole = remember(liveRoleId) {
-        LiveSenseiRole.entries.firstOrNull { it.id == liveRoleId } ?: LiveSenseiRole.FRIENDLY_TUTOR
-    }
+    // Simplified locked default context for Live phone-call mode: Bebas, Pemula, Tutor Ramah
+    val liveChapter = "Bebas"
+    val liveSelectedLevel = JapaneseLevel.ABSOLUTE_BEGINNER
+    val liveSelectedRole = LiveSenseiRole.FRIENDLY_TUTOR
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -285,9 +281,22 @@ fun AiKaiwaScreen(
         liveSessionSaved = true
     }
 
+    fun requestStartLiveSession() {
+        if (!liveSettings.hasApiKey) return
+        if (!hasMicPermission) {
+            pendingStartLiveAfterPerm = true
+            requestMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            startLiveSessionInternal()
+        }
+    }
+
     fun handleBackOrClose() {
         tts.stop()
         speechRecognizer.cancel()
+        if (isLiveMode) {
+            saveLiveTranscriptIfNeeded()
+        }
         liveClient.release()
         if (!isLiveMode && kaiwaState.userTurns > 0 && !kaiwaState.sessionSaved && !kaiwaState.isSavingSession) {
             onFinalizeAndSave(true)
@@ -303,6 +312,14 @@ fun AiKaiwaScreen(
             tts.stop()
             speechRecognizer.cancel()
             liveClient.release()
+        }
+    }
+
+    // Auto-start Live phone-call session immediately when entering Live mode (if API key is set)
+    LaunchedEffect(isLiveMode, liveSettings.hasApiKey) {
+        if (isLiveMode && liveSettings.hasApiKey && !liveAutoStarted && liveState.status == LiveKaiwaStatus.IDLE) {
+            liveAutoStarted = true
+            requestStartLiveSession()
         }
     }
 
@@ -394,46 +411,48 @@ fun AiKaiwaScreen(
                 )
             }
 
-            // Per-user Transcript History button
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = FujiIndigo.copy(alpha = 0.12f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable {
-                        tts.stop()
-                        speechRecognizer.cancel()
-                        showHistorySheet = true
-                    }
-                    .testTag("kaiwa_open_transcripts_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            if (!isLiveMode) {
+                // Per-user Transcript History button
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = FujiIndigo.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            tts.stop()
+                            speechRecognizer.cancel()
+                            showHistorySheet = true
+                        }
+                        .testTag("kaiwa_open_transcripts_button")
                 ) {
-                    Icon(Icons.Filled.History, contentDescription = "Transkrip", tint = FujiIndigo, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "Transkrip (${kaiwaLogs.size})",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = FujiIndigo
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.History, contentDescription = "Transkrip", tint = FujiIndigo, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Transkrip (${kaiwaLogs.size})",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = FujiIndigo
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { showHints = !showHints },
+                    modifier = Modifier.testTag("kaiwa_toggle_hints")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Translate,
+                        contentDescription = "Tampilkan atau sembunyikan terjemahan",
+                        tint = if (showHints) ToriiOrange else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-
-            IconButton(
-                onClick = { showHints = !showHints },
-                modifier = Modifier.testTag("kaiwa_toggle_hints")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Translate,
-                    contentDescription = "Tampilkan atau sembunyikan terjemahan",
-                    tint = if (showHints) ToriiOrange else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
         }
 
-        // Mode Switcher: Tektok (STT -> teks -> TTS) vs Live (Gemini Live API)
+        // Mode Switcher: Tektok (STT -> teks -> TTS) vs Live (Telepon)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -444,7 +463,9 @@ fun AiKaiwaScreen(
                 selected = !isLiveMode,
                 onClick = {
                     if (isLiveMode) {
+                        saveLiveTranscriptIfNeeded()
                         liveClient.stopSession(resetMessages = false)
+                        liveAutoStarted = false
                         isLiveMode = false
                     }
                 },
@@ -461,10 +482,11 @@ fun AiKaiwaScreen(
                     if (!isLiveMode) {
                         tts.stop()
                         speechRecognizer.cancel()
+                        liveAutoStarted = false
                         isLiveMode = true
                     }
                 },
-                label = { Text("Live (Jarvis)") },
+                label = { Text("Live (Telepon)") },
                 modifier = Modifier.weight(1f),
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = FujiIndigo.copy(alpha = 0.18f),
@@ -477,28 +499,20 @@ fun AiKaiwaScreen(
             AiKaiwaLivePanel(
                 liveState = liveState,
                 settings = liveSettings,
-                selectedChapter = liveChapter,
-                selectedScenario = activeScenario,
-                selectedLevel = liveSelectedLevel,
-                selectedRole = liveSelectedRole,
                 hasMicPermission = hasMicPermission,
                 permissionDeniedOnce = permissionDeniedOnce,
                 sessionSaved = liveSessionSaved,
-                onSelectChapter = { liveChapter = it },
-                onSelectScenario = { preset -> activeScenarioId = preset.id },
-                onSelectLevel = { level -> liveLevelName = level.name },
-                onSelectRole = { role -> liveRoleId = role.id },
+                historyCount = kaiwaLogs.size,
+                onToggleMute = { liveClient.toggleMute() },
                 onOpenSettings = { showLiveSettingsDialog = true },
+                onOpenHistory = { showHistorySheet = true },
                 onStartLiveSession = {
-                    if (!hasMicPermission) {
-                        pendingStartLiveAfterPerm = true
-                        requestMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        startLiveSessionInternal()
-                    }
+                    liveAutoStarted = true
+                    requestStartLiveSession()
                 },
                 onEndLiveSession = {
                     liveClient.stopSession(resetMessages = false)
+                    saveLiveTranscriptIfNeeded()
                 },
                 onSaveTranscript = { saveLiveTranscriptIfNeeded() },
                 onAddLineToFlashcard = { line -> liveDraftLine = line },
@@ -761,6 +775,15 @@ fun AiKaiwaScreen(
             onSave = { key, model, voice ->
                 prefs.saveLiveKaiwaSettings(key, model, voice)
                 showLiveSettingsDialog = false
+                if (isLiveMode && key.isNotBlank() && liveState.status == LiveKaiwaStatus.IDLE) {
+                    liveAutoStarted = true
+                    if (!hasMicPermission) {
+                        pendingStartLiveAfterPerm = true
+                        requestMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        startLiveSessionInternal()
+                    }
+                }
             },
             onDismiss = { showLiveSettingsDialog = false }
         )

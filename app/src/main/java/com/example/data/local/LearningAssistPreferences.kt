@@ -31,12 +31,32 @@ private const val KEY_GEMINI_LIVE_API_KEY = "gemini_live_api_key"
 private const val KEY_GEMINI_LIVE_MODEL = "gemini_live_model"
 private const val KEY_GEMINI_LIVE_VOICE = "gemini_live_voice"
 
-val GEMINI_LIVE_VOICES: List<String> = listOf(
-    "Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"
+val GEMINI_LIVE_VOICES: List<String> = listOf("Aoede")
+
+const val DEFAULT_GEMINI_LIVE_MODEL = "gemini-4-live"
+const val DEFAULT_GEMINI_LIVE_VOICE = "Aoede"
+
+private val LEGACY_GEMINI_LIVE_MODELS: Set<String> = setOf(
+    "gemini-live-2.5-flash-preview",
+    "gemini-live-2.5-flash",
+    "gemini-2.0-flash-live-001",
+    "gemini-2.5-flash-preview-native-audio-dialog",
+    "gemini-2.5-flash-native-audio-preview-09-2025",
+    "gemini-2.5-flash-native-audio-latest"
 )
 
-const val DEFAULT_GEMINI_LIVE_MODEL = "gemini-live-2.5-flash-preview"
-const val DEFAULT_GEMINI_LIVE_VOICE = "Kore"
+fun normalizeGeminiLiveModel(raw: String?): String {
+    val clean = raw.orEmpty().trim().removePrefix("models/")
+    return if (clean.isBlank() || clean in LEGACY_GEMINI_LIVE_MODELS || clean != DEFAULT_GEMINI_LIVE_MODEL) {
+        DEFAULT_GEMINI_LIVE_MODEL
+    } else {
+        clean
+    }
+}
+
+fun normalizeGeminiLiveVoice(raw: String?): String {
+    return DEFAULT_GEMINI_LIVE_VOICE
+}
 
 @Immutable
 data class LiveKaiwaSettings(
@@ -211,19 +231,34 @@ class LearningAssistPreferences(context: Context) {
     private val _liveKaiwaSettings = MutableStateFlow(loadLiveKaiwaSettings())
     val liveKaiwaSettings: StateFlow<LiveKaiwaSettings> = _liveKaiwaSettings.asStateFlow()
 
-    private fun loadLiveKaiwaSettings(): LiveKaiwaSettings = LiveKaiwaSettings(
-        apiKey = prefs.getString(KEY_GEMINI_LIVE_API_KEY, "").orEmpty().trim(),
-        model = prefs.getString(KEY_GEMINI_LIVE_MODEL, DEFAULT_GEMINI_LIVE_MODEL)
-            .orEmpty().trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL },
-        voice = prefs.getString(KEY_GEMINI_LIVE_VOICE, DEFAULT_GEMINI_LIVE_VOICE)
-            .orEmpty().trim().takeIf { it in GEMINI_LIVE_VOICES } ?: DEFAULT_GEMINI_LIVE_VOICE
-    )
+    private fun loadLiveKaiwaSettings(): LiveKaiwaSettings {
+        val rawKey = prefs.getString(KEY_GEMINI_LIVE_API_KEY, "").orEmpty().trim()
+        val rawModel = prefs.getString(KEY_GEMINI_LIVE_MODEL, null)
+        val rawVoice = prefs.getString(KEY_GEMINI_LIVE_VOICE, null)
+        val migratedModel = normalizeGeminiLiveModel(rawModel)
+        val migratedVoice = normalizeGeminiLiveVoice(rawVoice)
+        if (rawModel != migratedModel || rawVoice != migratedVoice) {
+            prefs.edit()
+                .putString(KEY_GEMINI_LIVE_MODEL, migratedModel)
+                .putString(KEY_GEMINI_LIVE_VOICE, migratedVoice)
+                .apply()
+        }
+        return LiveKaiwaSettings(
+            apiKey = rawKey,
+            model = migratedModel,
+            voice = migratedVoice
+        )
+    }
 
-    fun saveLiveKaiwaSettings(apiKey: String, model: String, voice: String) {
+    fun saveLiveKaiwaSettings(
+        apiKey: String,
+        model: String = DEFAULT_GEMINI_LIVE_MODEL,
+        voice: String = DEFAULT_GEMINI_LIVE_VOICE
+    ) {
         val clean = LiveKaiwaSettings(
             apiKey = apiKey.trim(),
-            model = model.trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL },
-            voice = voice.trim().takeIf { it in GEMINI_LIVE_VOICES } ?: DEFAULT_GEMINI_LIVE_VOICE
+            model = normalizeGeminiLiveModel(model),
+            voice = normalizeGeminiLiveVoice(voice)
         )
         prefs.edit()
             .putString(KEY_GEMINI_LIVE_API_KEY, clean.apiKey)

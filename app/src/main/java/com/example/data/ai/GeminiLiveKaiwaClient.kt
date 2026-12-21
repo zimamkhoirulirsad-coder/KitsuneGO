@@ -12,7 +12,11 @@ import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.example.data.anki.FlashcardItem
+import com.example.data.local.DEFAULT_GEMINI_LIVE_MODEL
+import com.example.data.local.DEFAULT_GEMINI_LIVE_VOICE
 import com.example.data.local.JapaneseLevel
+import com.example.data.local.normalizeGeminiLiveModel
+import com.example.data.local.normalizeGeminiLiveVoice
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,7 +54,7 @@ enum class LiveKaiwaStatus(val labelId: String) {
     IDLE("Siap mulai"),
     CONNECTING("Menghubungkan..."),
     LISTENING("Mendengarkan..."),
-    SENSEI_SPEAKING("Sensei bicara..."),
+    SENSEI_SPEAKING("Sensei bicara"),
     ERROR("Terjadi kendala")
 }
 
@@ -106,6 +110,8 @@ data class LiveKaiwaSessionState(
     val pendingUserTranscript: String = "",
     val pendingSenseiTranscript: String = "",
     val micLevel: Float = 0f,
+    val senseiLevel: Float = 0f,
+    val isMuted: Boolean = false,
     val errorMessage: String? = null,
     val userTurns: Int = 0
 )
@@ -143,6 +149,7 @@ class GeminiLiveKaiwaClient {
     private val isActive = AtomicBoolean(false)
     private val isSetupComplete = AtomicBoolean(false)
     private val isPlaybackRunning = AtomicBoolean(false)
+    private val isMutedFlag = AtomicBoolean(false)
 
     private var activeApiKeyForRedaction: String = ""
     private var lineSeq = 0
@@ -175,12 +182,13 @@ class GeminiLiveKaiwaClient {
             return
         }
 
-        val cleanModel = model.trim().removePrefix("models/").ifBlank { "gemini-live-2.5-flash-preview" }
-        val cleanVoice = voiceName.trim().ifBlank { "Kore" }
+        val cleanModel = normalizeGeminiLiveModel(model).ifBlank { DEFAULT_GEMINI_LIVE_MODEL }
+        val cleanVoice = normalizeGeminiLiveVoice(voiceName).ifBlank { DEFAULT_GEMINI_LIVE_VOICE }
         activeApiKeyForRedaction = cleanKey
 
         isActive.set(true)
         isSetupComplete.set(false)
+        isMutedFlag.set(false)
         userTurnBuffer.clear()
         senseiTurnBuffer.clear()
         lineSeq = 0
@@ -525,6 +533,12 @@ class GeminiLiveKaiwaClient {
                 while (isActive && this@GeminiLiveKaiwaClient.isActive.get()) {
                     val read = recorder.read(pcmBuffer, 0, pcmBuffer.size)
                     if (read > 0) {
+                        if (isMutedFlag.get()) {
+                            if (_state.value.micLevel != 0f) {
+                                updateState { copy(micLevel = 0f) }
+                            }
+                            continue
+                        }
                         val b64 = Base64.encodeToString(pcmBuffer, 0, read, Base64.NO_WRAP)
                         val msg = JSONObject().put(
                             "realtimeInput",
@@ -603,22 +617,38 @@ class GeminiLiveKaiwaClient {
         runCatching { track.play() }
 
         playbackThread = Thread({
+            var lastSenseiEmit = 0L
             while (isPlaybackRunning.get()) {
                 val chunk = try {
                     playbackQueue.poll(120, TimeUnit.MILLISECONDS)
                 } catch (_: InterruptedException) {
                     break
-                } ?: continue
+                }
+                if (chunk == null) {
+                    if (_state.value.senseiLevel != 0f) {
+                        updateState { copy(senseiLevel = 0f) }
+                    }
+                    continue
+                }
                 val currentTrack = audioTrack ?: break
                 if (!isPlaybackRunning.get()) break
                 try {
                     if (currentTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
                         currentTrack.play()
                     }
+                    val now = System.currentTimeMillis()
+                    if (now - lastSenseiEmit >= 45L) {
+                        lastSenseiEmit = now
+                        val level = computeRmsNormalized(chunk, chunk.size)
+                        updateState { copy(senseiLevel = level) }
+                    }
                     currentTrack.write(chunk, 0, chunk.size)
                 } catch (_: Exception) {
                     break
                 }
+            }
+            if (_state.value.senseiLevel != 0f) {
+                updateState { copy(senseiLevel = 0f) }
             }
         }, "GeminiLiveAudioPlayback").apply {
             isDaemon = true
@@ -635,6 +665,7 @@ class GeminiLiveKaiwaClient {
 
     private fun flushPlaybackAudio() {
         playbackQueue.clear()
+        updateState { copy(senseiLevel = 0f) }
         val track = audioTrack ?: return
         try {
             if (track.state == AudioTrack.STATE_INITIALIZED) {
@@ -697,14 +728,25 @@ class GeminiLiveKaiwaClient {
             copy(
                 status = LiveKaiwaStatus.ERROR,
                 errorMessage = safeMsg,
-                micLevel = 0f
+                micLevel = 0f,
+                senseiLevel = 0f
             )
         }
+    }
+
+    fun setMuted(muted: Boolean) {
+        isMutedFlag.set(muted)
+        updateState { copy(isMuted = muted, micLevel = if (muted) 0f else micLevel) }
+    }
+
+    fun toggleMute() {
+        setMuted(!isMutedFlag.get())
     }
 
     fun stopSession(resetMessages: Boolean = false) {
         isActive.set(false)
         isSetupComplete.set(false)
+        isMutedFlag.set(false)
         if (!resetMessages) {
             finalizeUserTurnIfAny()
             finalizeSenseiTurnIfAny()
@@ -721,7 +763,9 @@ class GeminiLiveKaiwaClient {
                     status = LiveKaiwaStatus.IDLE,
                     pendingUserTranscript = "",
                     pendingSenseiTranscript = "",
-                    micLevel = 0f
+                    micLevel = 0f,
+                    senseiLevel = 0f,
+                    isMuted = false
                 )
             }
         }
