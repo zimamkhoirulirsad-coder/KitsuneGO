@@ -12,6 +12,8 @@ private const val KEY_REMINDER_ENABLED = "streak_reminder_enabled"
 private const val KEY_REMINDER_HOUR = "streak_reminder_hour"
 private const val KEY_REMINDER_MINUTE = "streak_reminder_minute"
 private const val KEY_THEME_MODE = "app_theme_mode"
+private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
+private const val KEY_GUEST_MODE_ENABLED = "guest_mode_enabled"
 
 private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 private const val KEY_ONBOARDING_NICKNAME = "onboarding_nickname"
@@ -177,6 +179,12 @@ class LearningAssistPreferences(context: Context) {
     private val _themeMode = MutableStateFlow(loadThemeMode())
     val themeMode: StateFlow<AppThemeMode> = _themeMode.asStateFlow()
 
+    private val _soundEffectsEnabled = MutableStateFlow(prefs.getBoolean(KEY_SOUND_EFFECTS_ENABLED, true))
+    val soundEffectsEnabled: StateFlow<Boolean> = _soundEffectsEnabled.asStateFlow()
+
+    private val _isGuestMode = MutableStateFlow(prefs.getBoolean(KEY_GUEST_MODE_ENABLED, false))
+    val isGuestMode: StateFlow<Boolean> = _isGuestMode.asStateFlow()
+
     private val _onboardingProfile = MutableStateFlow(loadOnboardingProfile())
     val onboardingProfile: StateFlow<UserOnboardingProfile> = _onboardingProfile.asStateFlow()
 
@@ -208,6 +216,16 @@ class LearningAssistPreferences(context: Context) {
     fun saveThemeMode(mode: AppThemeMode) {
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
         _themeMode.value = mode
+    }
+
+    fun saveSoundEffectsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SOUND_EFFECTS_ENABLED, enabled).apply()
+        _soundEffectsEnabled.value = enabled
+    }
+
+    fun setGuestMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GUEST_MODE_ENABLED, enabled).apply()
+        _isGuestMode.value = enabled
     }
 
     private fun loadOnboardingProfile(): UserOnboardingProfile {

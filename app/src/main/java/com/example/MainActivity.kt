@@ -73,13 +73,24 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.anki.AnkiStorage
+import com.example.data.anki.FlashcardItem
+import com.example.data.anki.StudyTrack
+import com.example.data.audio.CelebrationSoundPlayer
+import com.example.data.audio.LocalCelebrationSoundPlayer
 import com.example.data.auth.signOutUser
 import com.example.data.firebase.KitsuneRepository
 import com.example.data.firebase.configureAppCheck
 import com.example.data.local.AppThemeMode
+import com.example.data.local.JapaneseLevel
 import com.example.data.local.LearningAssistPreferences
+import com.example.data.local.LocalGuestProgressStore
 import com.example.data.local.UserOnboardingProfile
 import com.example.data.notifications.StreakReminderScheduler
+import com.example.data.yomitan.YomitanDictionaryRepository
+import com.example.ui.components.AiSenseiBottomSheet
+import com.example.ui.components.CelebrationEvent
+import com.example.ui.components.CelebrationOverlay
+import com.example.ui.components.CelebrationType
 import com.example.ui.components.GlassNavItem
 import com.example.ui.components.LiquidGlassBackdropSource
 import com.example.ui.components.LiquidGlassBarContentClearance
@@ -89,6 +100,8 @@ import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.backdrop.backdrops.rememberLayerBackdrop
 import com.example.ui.components.shouldUseRealtimeGlass
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AiKaiwaScreen
 import com.example.ui.screens.AnkiPracticeScreen
 import com.example.ui.screens.AnkiStatsProfileScreen
 import com.example.ui.screens.AnkiStudySessionScreen
@@ -97,12 +110,16 @@ import com.example.ui.screens.CardBrowserScreen
 import com.example.ui.screens.DeckHomeScreen
 import com.example.ui.screens.KitsuneOnboardingScreen
 import com.example.ui.screens.KitsuneSplashScreen
+import com.example.ui.screens.LeaderboardQuestsScreen
+import com.example.ui.screens.TryoutExamScreen
 import com.example.ui.theme.KitsuneGoTheme
 import com.example.ui.theme.ToriiOrange
 import com.example.ui.theme.ToriiOrangeDark
 import com.example.ui.theme.computeResponsiveMetrics
+import com.example.ui.viewmodel.AdminViewModel
 import com.example.ui.viewmodel.AnkiUiState
 import com.example.ui.viewmodel.AnkiViewModel
+import com.example.ui.viewmodel.KitsuneAiViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -119,6 +136,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val assistPrefs = remember { LearningAssistPreferences(applicationContext) }
             val themeMode by assistPrefs.themeMode.collectAsStateWithLifecycle()
+            val soundEffectsEnabled by assistPrefs.soundEffectsEnabled.collectAsStateWithLifecycle()
+            val soundPlayer = remember { CelebrationSoundPlayer() }
+            LaunchedEffect(soundEffectsEnabled) {
+                soundPlayer.enabled = soundEffectsEnabled
+            }
+            DisposableEffect(soundPlayer) {
+                onDispose { soundPlayer.release() }
+            }
             val systemDark = isSystemInDarkTheme()
             val isDarkTheme = when (themeMode) {
                 AppThemeMode.SYSTEM -> systemDark
@@ -126,15 +151,19 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
             KitsuneGoTheme(darkTheme = isDarkTheme) {
-                KitsuneAppRoot(
-                    assistPrefs = assistPrefs,
-                    themeMode = themeMode,
-                    isDarkTheme = isDarkTheme,
-                    onSelectThemeMode = { mode -> assistPrefs.saveThemeMode(mode) },
-                    onToggleQuickTheme = {
-                        assistPrefs.saveThemeMode(if (isDarkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK)
-                    }
-                )
+                CompositionLocalProvider(LocalCelebrationSoundPlayer provides soundPlayer) {
+                    KitsuneAppRoot(
+                        assistPrefs = assistPrefs,
+                        themeMode = themeMode,
+                        isDarkTheme = isDarkTheme,
+                        soundEffectsEnabled = soundEffectsEnabled,
+                        onSelectThemeMode = { mode -> assistPrefs.saveThemeMode(mode) },
+                        onToggleQuickTheme = {
+                            assistPrefs.saveThemeMode(if (isDarkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK)
+                        },
+                        onToggleSoundEffects = { enabled -> assistPrefs.saveSoundEffectsEnabled(enabled) }
+                    )
+                }
             }
         }
     }
@@ -158,11 +187,14 @@ fun KitsuneAppRoot(
     assistPrefs: LearningAssistPreferences,
     themeMode: AppThemeMode,
     isDarkTheme: Boolean,
+    soundEffectsEnabled: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit,
-    onToggleQuickTheme: () -> Unit
+    onToggleQuickTheme: () -> Unit,
+    onToggleSoundEffects: (Boolean) -> Unit
 ) {
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val isGuestMode by assistPrefs.isGuestMode.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -172,9 +204,15 @@ fun KitsuneAppRoot(
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
+    LaunchedEffect(currentUser, isGuestMode) {
+        if (currentUser != null && isGuestMode) {
+            assistPrefs.setGuestMode(false)
+        }
+    }
+
     val rootStage = when {
         showSplash -> "splash"
-        currentUser == null -> "auth"
+        currentUser == null && !isGuestMode -> "auth"
         else -> "authenticated"
     }
 
@@ -186,7 +224,7 @@ fun KitsuneAppRoot(
         when (stage) {
             "splash" -> {
                 KitsuneSplashScreen(
-                    isReturningUser = currentUser != null,
+                    isReturningUser = currentUser != null || isGuestMode,
                     onFinished = { showSplash = false }
                 )
             }
@@ -194,25 +232,36 @@ fun KitsuneAppRoot(
             "auth" -> {
                 AuthScreen(
                     onAuthSuccess = {
+                        assistPrefs.setGuestMode(false)
                         currentUser = Firebase.auth.currentUser
+                    },
+                    onContinueAsGuest = {
+                        assistPrefs.setGuestMode(true)
                     }
                 )
             }
 
             else -> {
                 val user = currentUser
-                if (user != null) {
-                    val uid = user.uid
+                val isGuest = user == null && isGuestMode
+                if (user != null || isGuest) {
+                    val uid = user?.uid ?: "guest_local"
                     key(uid) {
                         KitsuneAnkiShell(
                             uid = uid,
-                            userEmail = user.email,
+                            userEmail = user?.email,
+                            isGuest = isGuest,
                             assistPrefs = assistPrefs,
                             themeMode = themeMode,
                             isDarkTheme = isDarkTheme,
+                            soundEffectsEnabled = soundEffectsEnabled,
                             onSelectThemeMode = onSelectThemeMode,
                             onToggleQuickTheme = onToggleQuickTheme,
-                            onSignedOut = { currentUser = null }
+                            onToggleSoundEffects = onToggleSoundEffects,
+                            onSignedOut = {
+                                assistPrefs.setGuestMode(false)
+                                currentUser = null
+                            }
                         )
                     }
                 }
@@ -225,11 +274,14 @@ fun KitsuneAppRoot(
 private fun KitsuneAnkiShell(
     uid: String,
     userEmail: String?,
+    isGuest: Boolean,
     assistPrefs: LearningAssistPreferences,
     themeMode: AppThemeMode,
     isDarkTheme: Boolean,
+    soundEffectsEnabled: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleQuickTheme: () -> Unit,
+    onToggleSoundEffects: (Boolean) -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -245,11 +297,15 @@ private fun KitsuneAnkiShell(
     }
     val appBackdrop = rememberLayerBackdrop(onDraw = paintBackdrop)
 
-    val factory = remember(uid, context, assistPrefs) {
+    val factory = remember(uid, isGuest, context, assistPrefs) {
         viewModelFactory {
             initializer {
                 val appContext = context.applicationContext
-                val store = KitsuneRepository(appContext)
+                val store = if (isGuest) {
+                    LocalGuestProgressStore(appContext)
+                } else {
+                    KitsuneRepository(appContext)
+                }
                 val storage = AnkiStorage(appContext, userId = uid)
                 AnkiViewModel(
                     repository = store,
@@ -264,14 +320,33 @@ private fun KitsuneAnkiShell(
         key = "anki_$uid",
         factory = factory
     )
+    val aiViewModel: KitsuneAiViewModel = viewModel(key = "ai_$uid")
+    val yomitanRepo = remember(uid, context) {
+        YomitanDictionaryRepository(context.applicationContext)
+    }
+    val isAdmin = remember(uid, userEmail) { viewModel.isCurrentUserAdmin() }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeSession by viewModel.activeSession.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val reminderSettings by viewModel.reminderSettings.collectAsStateWithLifecycle()
+    val dismissedAnnouncementIds by viewModel.dismissedAnnouncementIds.collectAsStateWithLifecycle()
+    val celebrationEvent by viewModel.celebrationEvent.collectAsStateWithLifecycle()
+    val cardFlags by viewModel.cardFlags.collectAsStateWithLifecycle()
+    val selectedTrackId by viewModel.selectedTrackId.collectAsStateWithLifecycle()
+    val yomitanDictionaries by yomitanRepo.dictionaries.collectAsStateWithLifecycle()
+    val yomitanImportState by yomitanRepo.importState.collectAsStateWithLifecycle()
+    val senseiState by aiViewModel.senseiState.collectAsStateWithLifecycle()
+    val kaiwaState by aiViewModel.kaiwaState.collectAsStateWithLifecycle()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var isEditingOnboarding by rememberSaveable { mutableStateOf(false) }
+    var showAdminDashboard by rememberSaveable { mutableStateOf(false) }
+    var showTryoutExam by rememberSaveable { mutableStateOf(false) }
+    var leaderboardInitialTab by rememberSaveable { mutableStateOf<Int?>(null) }
+    var kaiwaDeckId by rememberSaveable { mutableStateOf<String?>(null) }
+    var kaiwaScenarioId by rememberSaveable { mutableStateOf<String?>(null) }
+    var senseiCard by remember { mutableStateOf<FlashcardItem?>(null) }
     val scrollToTopTicks = remember { mutableStateListOf(0, 0, 0, 0) }
 
     LaunchedEffect(snackbarMessage) {
@@ -297,53 +372,181 @@ private fun KitsuneAnkiShell(
         isEditingOnboarding = false
     }
 
-    // 1. Active flashcard study session takes full screen
-    val session = activeSession
-    if (session != null) {
-        val dashboard = (uiState as? AnkiUiState.Success)?.data
-        AnkiStudySessionScreen(
-            session = session,
-            srsProgress = dashboard?.srsProgress ?: emptyMap(),
-            defaultShowFurigana = dashboard?.profile?.showFurigana ?: true,
-            defaultShowRomaji = dashboard?.profile?.showRomaji ?: true,
-            onRevealAnswer = viewModel::revealCurrentCard,
-            onGrade = viewModel::gradeCurrentCard,
-            onUndo = viewModel::undoLastGrade,
-            onToggleReverseMode = viewModel::toggleSessionReverseMode,
-            onCramAgain = {
-                if (session.deck.id == "daily_review_all") {
-                    viewModel.startDailyReviewAll()
-                } else {
-                    viewModel.startDeckStudy(session.deck.id, cramMode = true)
-                }
-            },
-            onClose = viewModel::closeStudySession
-        )
-        return
-    }
-
-    // 2. Post-login interactive onboarding (runs automatically for first-time authenticated users
-    // or whenever the user taps "Atur Ulang Kebutuhan Belajar" in Lobby / Statistik)
     val successData = (uiState as? AnkiUiState.Success)?.data
-    if (successData != null && (!successData.onboardingProfile.completed || isEditingOnboarding)) {
-        KitsuneOnboardingScreen(
-            initialProfile = successData.onboardingProfile,
-            isEditingExisting = successData.onboardingProfile.completed,
-            onComplete = saveOnboarding,
-            onCancelEdit = if (successData.onboardingProfile.completed) {
-                { isEditingOnboarding = false }
-            } else null
-        )
-        return
+    val activeTrack = remember(selectedTrackId) { StudyTrack.fromId(selectedTrackId) ?: StudyTrack.IRODORI_A1 }
+    val learnerContext = remember(successData, activeTrack) {
+        successData?.toSenseiLearnerContext(activeTrack)
     }
-
+    val currentJapaneseLevel = successData?.onboardingProfile?.level ?: JapaneseLevel.BASIC_KANA
+    val activeSocialTab = leaderboardInitialTab
+    val activeKaiwaDeckId = kaiwaDeckId
+    val session = activeSession
     val realtimeGlassSupported = remember(context) { shouldUseRealtimeGlass(context) }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        when {
+            // 1. Admin Dashboard overlay (verified admin account only)
+            showAdminDashboard && isAdmin -> {
+                val adminFactory = remember(uid, context) {
+                    viewModelFactory {
+                        initializer { AdminViewModel(KitsuneRepository(context.applicationContext)) }
+                    }
+                }
+                val adminViewModel: AdminViewModel = viewModel(key = "admin_$uid", factory = adminFactory)
+                val adminUsersState by adminViewModel.usersState.collectAsStateWithLifecycle()
+                val adminDetailState by adminViewModel.detailState.collectAsStateWithLifecycle()
+                val adminAnnouncements by adminViewModel.announcements.collectAsStateWithLifecycle()
+                val adminGlobalDecks by adminViewModel.globalDecks.collectAsStateWithLifecycle()
+                val adminGlobalCards by adminViewModel.globalCards.collectAsStateWithLifecycle()
+                val adminStatusMessage by adminViewModel.statusMessage.collectAsStateWithLifecycle()
+
+                AdminDashboardScreen(
+                    usersState = adminUsersState,
+                    detailState = adminDetailState,
+                    announcements = adminAnnouncements,
+                    globalDecks = adminGlobalDecks,
+                    globalCards = adminGlobalCards,
+                    statusMessage = adminStatusMessage,
+                    onConsumeStatusMessage = adminViewModel::consumeStatusMessage,
+                    onRefresh = adminViewModel::startObserving,
+                    onInspectUser = adminViewModel::inspectUser,
+                    onCloseInspector = adminViewModel::closeUserInspector,
+                    onPublishAnnouncement = adminViewModel::publishAnnouncement,
+                    onToggleAnnouncementActive = adminViewModel::toggleAnnouncementActive,
+                    onDeleteAnnouncement = adminViewModel::deleteAnnouncement,
+                    onCreateGlobalDeck = adminViewModel::createGlobalDeck,
+                    onDeleteGlobalDeck = adminViewModel::deleteGlobalDeck,
+                    onAddGlobalCard = adminViewModel::addGlobalCard,
+                    onDeleteGlobalCard = adminViewModel::deleteGlobalCard,
+                    onBack = { showAdminDashboard = false }
+                )
+            }
+
+            // 1b. Timed JLPT N5 & JFT-Basic Tryout Simulator overlay
+            showTryoutExam && successData != null -> {
+                TryoutExamScreen(
+                    tryoutLogs = successData.tryoutLogs,
+                    onRecordTryoutResult = viewModel::recordTryoutResult,
+                    onClose = { showTryoutExam = false }
+                )
+            }
+
+            // 1c. Weekly Quests & Public Leaderboard overlay
+            activeSocialTab != null && successData != null -> {
+                LeaderboardQuestsScreen(
+                    data = successData,
+                    initialTab = activeSocialTab,
+                    onClaimQuest = viewModel::claimWeeklyQuest,
+                    onClose = { leaderboardInitialTab = null }
+                )
+            }
+
+            // 2. Live Voice-First AI Kaiwa Sensei overlay
+            activeKaiwaDeckId != null && successData != null && learnerContext != null -> {
+                AiKaiwaScreen(
+                    kaiwaState = kaiwaState,
+                    learnerContext = learnerContext,
+                    kaiwaLogs = successData.kaiwaLogs,
+                    senseiMemory = successData.senseiMemory,
+                    decks = successData.decks,
+                    cardsByDeck = successData.cardsByDeck,
+                    defaultDeckId = activeKaiwaDeckId,
+                    initialScenarioId = kaiwaScenarioId,
+                    onStartScenario = { preset, deckTitle, vocab ->
+                        aiViewModel.startKaiwaSession(preset, learnerContext, deckTitle, vocab)
+                    },
+                    onSendVoiceTurn = { transcript, lang ->
+                        aiViewModel.sendVoiceTurn(transcript, lang, learnerContext)
+                    },
+                    onFinalizeAndSave = { closeAfter ->
+                        aiViewModel.finalizeAndSaveSession(learnerContext) { payload ->
+                            viewModel.recordKaiwaSession(
+                                scenarioId = payload.scenarioId,
+                                scenarioTitle = payload.scenarioTitle,
+                                score = payload.score,
+                                turns = payload.turns,
+                                summary = payload.summary,
+                                transcriptJson = payload.transcriptJson,
+                                senseiTakeaway = payload.senseiTakeaway,
+                                focusTopics = payload.focusTopics,
+                                weakPoints = payload.weakPoints,
+                                updatedMemory = payload.updatedMemory,
+                                showCelebration = !closeAfter
+                            )
+                            if (closeAfter) {
+                                kaiwaDeckId = null
+                                kaiwaScenarioId = null
+                            }
+                        }
+                    },
+                    onClose = {
+                        kaiwaDeckId = null
+                        kaiwaScenarioId = null
+                    }
+                )
+            }
+
+            // 3. Active flashcard study session takes full screen
+            session != null -> {
+                AnkiStudySessionScreen(
+                    session = session,
+                    srsProgress = successData?.srsProgress ?: emptyMap(),
+                    cardFlags = cardFlags,
+                    defaultShowFurigana = successData?.profile?.showFurigana ?: true,
+                    defaultShowRomaji = successData?.profile?.showRomaji ?: true,
+                    onRevealAnswer = viewModel::revealCurrentCard,
+                    onGrade = viewModel::gradeCurrentCard,
+                    onUndo = viewModel::undoLastGrade,
+                    onToggleReverseMode = viewModel::toggleSessionReverseMode,
+                    onCycleFlag = viewModel::cycleCardFlag,
+                    onBuryCard = viewModel::buryCurrentCard,
+                    onResetCard = viewModel::resetCurrentCardProgress,
+                    onAskAiSensei = { card -> senseiCard = card },
+                    onCramAgain = viewModel::restartCurrentSessionCram,
+                    onClose = viewModel::closeStudySession
+                )
+                val activeSenseiCard = senseiCard
+                if (activeSenseiCard != null) {
+                    AiSenseiBottomSheet(
+                        card = activeSenseiCard,
+                        userLevel = currentJapaneseLevel,
+                        senseiState = senseiState,
+                        onRequestInsight = { customQuestion, force ->
+                            aiViewModel.loadCardInsight(
+                                card = activeSenseiCard,
+                                userLevel = currentJapaneseLevel,
+                                learnerContext = learnerContext,
+                                customQuestion = customQuestion,
+                                forceRefresh = force
+                            )
+                        },
+                        onDismiss = {
+                            senseiCard = null
+                            aiViewModel.clearSenseiState()
+                        }
+                    )
+                }
+            }
+
+            // 4. Post-login interactive onboarding (runs automatically for first-time authenticated users
+            // or whenever the user taps "Atur Ulang Kebutuhan Belajar" in Lobby / Statistik)
+            successData != null && (!successData.onboardingProfile.completed || isEditingOnboarding) -> {
+                KitsuneOnboardingScreen(
+                    initialProfile = successData.onboardingProfile,
+                    isEditingExisting = successData.onboardingProfile.completed,
+                    onComplete = saveOnboarding,
+                    onCancelEdit = if (successData.onboardingProfile.completed) {
+                        { isEditingOnboarding = false }
+                    } else null
+                )
+            }
+
+            else -> {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                ) {
         val shellMetrics = computeResponsiveMetrics(maxWidth, maxHeight)
         val useRail = shellMetrics.useNavigationRail
         val activeBottomClearance = if (useRail) 12.dp else LiquidGlassBarContentClearance
@@ -464,9 +667,13 @@ private fun KitsuneAnkiShell(
                                             shadowColor = ToriiOrangeDark
                                         )
                                         Tactile3DButton(
-                                            text = "Keluar & Masuk Ulang",
+                                            text = if (isGuest) "Kembali ke Halaman Masuk" else "Keluar & Masuk Ulang",
                                             onClick = {
-                                                signOutUser(credentialManager, scope, onSignedOut)
+                                                if (isGuest) {
+                                                    onSignedOut()
+                                                } else {
+                                                    signOutUser(credentialManager, scope, onSignedOut)
+                                                }
                                             },
                                             containerColor = MaterialTheme.colorScheme.surface,
                                             shadowColor = MaterialTheme.colorScheme.outline,
@@ -497,7 +704,7 @@ private fun KitsuneAnkiShell(
                                             data = data,
                                             isDarkTheme = isDarkTheme,
                                             onToggleTheme = onToggleQuickTheme,
-                                            onStartDailyReview = viewModel::startDailyReviewAll,
+                                            onStartDailyReview = { track -> viewModel.startDailyReviewAll(track) },
                                             onStartDeckStudy = viewModel::startDeckStudy,
                                             onCreateDeck = viewModel::createCustomDeck,
                                             onDeleteDeck = viewModel::deleteCustomDeck,
@@ -519,15 +726,27 @@ private fun KitsuneAnkiShell(
                                                 )
                                             },
                                             scrollToTopTrigger = scrollToTopTicks[0],
+                                            selectedTrackId = selectedTrackId,
+                                            onSelectStudyTrack = viewModel::selectStudyTrack,
                                             onboardingProfile = data.onboardingProfile,
                                             onEditLearningProfile = { isEditingOnboarding = true },
+                                            dismissedAnnouncementIds = dismissedAnnouncementIds,
+                                            onDismissAnnouncement = viewModel::dismissAnnouncement,
+                                            onOpenLeaderboardQuests = { tab -> leaderboardInitialTab = tab },
                                             listState = deckListState,
                                             modifier = contentModifier
                                         )
 
                                         1 -> AnkiPracticeScreen(
                                             data = data,
-                                            onPracticeReward = viewModel::recordPracticeXp,
+                                            selectedTrackId = selectedTrackId,
+                                            onSelectStudyTrack = viewModel::selectStudyTrack,
+                                            onStartRangeFlashcards = viewModel::startPracticeRangeStudy,
+                                            onOpenAiKaiwa = { deckId, scenarioId ->
+                                                kaiwaDeckId = deckId
+                                                kaiwaScenarioId = scenarioId
+                                            },
+                                            onOpenTryoutExam = { showTryoutExam = true },
                                             scrollToTopTrigger = scrollToTopTicks[1],
                                             scrollState = practiceScrollState,
                                             modifier = contentModifier
@@ -538,6 +757,10 @@ private fun KitsuneAnkiShell(
                                             onSaveCard = viewModel::saveCustomCard,
                                             onDeleteCustomCard = viewModel::deleteCustomCard,
                                             onResetCardSrs = viewModel::resetCardSrs,
+                                            onAskAiSensei = { card -> senseiCard = card },
+                                            yomitanRepository = yomitanRepo,
+                                            yomitanDictionaries = yomitanDictionaries,
+                                            yomitanImportState = yomitanImportState,
                                             scrollToTopTrigger = scrollToTopTicks[2],
                                             listState = browserListState,
                                             modifier = contentModifier
@@ -546,6 +769,8 @@ private fun KitsuneAnkiShell(
                                         else -> AnkiStatsProfileScreen(
                                             data = data,
                                             userEmail = userEmail,
+                                            isAdmin = isAdmin,
+                                            isGuest = isGuest,
                                             themeMode = themeMode,
                                             reminderSettings = reminderSettings,
                                             onboardingProfile = data.onboardingProfile,
@@ -570,8 +795,34 @@ private fun KitsuneAnkiShell(
                                                 )
                                             },
                                             onEditLearningProfile = { isEditingOnboarding = true },
+                                            onOpenAdminDashboard = { showAdminDashboard = true },
+                                            onOpenLeaderboardQuests = { tab -> leaderboardInitialTab = tab },
+                                            soundEffectsEnabled = soundEffectsEnabled,
+                                            onToggleSoundEffects = onToggleSoundEffects,
+                                            onPreviewCelebration = { type ->
+                                                val previewEvent = if (type == CelebrationType.STREAK_MAINTAINED) {
+                                                    val days = data.profile.streakCount.coerceAtLeast(1)
+                                                    CelebrationEvent(
+                                                        type = CelebrationType.STREAK_MAINTAINED,
+                                                        title = "Streak $days Hari Terjaga!",
+                                                        subtitle = "Api streak harianmu terus menyala!",
+                                                        streakDays = days
+                                                    )
+                                                } else {
+                                                    CelebrationEvent(
+                                                        type = CelebrationType.QUIZ_SUCCESS,
+                                                        title = "Kuis Selesai Sempurna!",
+                                                        subtitle = "Skor 10/10 • +35 XP • +5 Koban"
+                                                    )
+                                                }
+                                                viewModel.triggerCelebration(previewEvent)
+                                            },
                                             onSignOut = {
-                                                signOutUser(credentialManager, scope, onSignedOut)
+                                                if (isGuest) {
+                                                    onSignedOut()
+                                                } else {
+                                                    signOutUser(credentialManager, scope, onSignedOut)
+                                                }
                                             },
                                             scrollToTopTrigger = scrollToTopTicks[3],
                                             scrollState = statsScrollState,
@@ -608,5 +859,36 @@ private fun KitsuneAnkiShell(
                 }
             }
         }
+
+                val activeSenseiCard = senseiCard
+                if (activeSenseiCard != null) {
+                    AiSenseiBottomSheet(
+                        card = activeSenseiCard,
+                        userLevel = currentJapaneseLevel,
+                        senseiState = senseiState,
+                        onRequestInsight = { customQuestion, force ->
+                            aiViewModel.loadCardInsight(
+                                card = activeSenseiCard,
+                                userLevel = currentJapaneseLevel,
+                                learnerContext = learnerContext,
+                                customQuestion = customQuestion,
+                                forceRefresh = force
+                            )
+                        },
+                        onDismiss = {
+                            senseiCard = null
+                            aiViewModel.clearSenseiState()
+                        }
+                    )
+                }
+            }
+            }
+        }
+
+        // Top-most global particle & sound celebration overlay across all tabs and sub-screens
+        CelebrationOverlay(
+            event = celebrationEvent,
+            onFinished = viewModel::consumeCelebration
+        )
     }
 }

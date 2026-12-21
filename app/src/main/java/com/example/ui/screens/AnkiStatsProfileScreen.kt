@@ -33,15 +33,19 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -50,9 +54,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +74,7 @@ import androidx.core.content.ContextCompat
 import com.example.data.local.AppThemeMode
 import com.example.data.local.ReminderSettings
 import com.example.data.local.UserOnboardingProfile
+import com.example.ui.components.CelebrationType
 import com.example.ui.components.LocalBottomBarClearance
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.TactileCard
@@ -88,6 +97,8 @@ import java.util.Locale
 fun AnkiStatsProfileScreen(
     data: AnkiDashboardData,
     userEmail: String?,
+    isAdmin: Boolean = false,
+    isGuest: Boolean = false,
     themeMode: AppThemeMode,
     reminderSettings: ReminderSettings,
     onboardingProfile: UserOnboardingProfile = UserOnboardingProfile(),
@@ -96,6 +107,11 @@ fun AnkiStatsProfileScreen(
     onUpdateReminder: (enabled: Boolean, hour: Int, minute: Int) -> Unit,
     onSendTestReminder: () -> Unit,
     onEditLearningProfile: () -> Unit = {},
+    onOpenAdminDashboard: () -> Unit = {},
+    onOpenLeaderboardQuests: (initialTab: Int) -> Unit = {},
+    soundEffectsEnabled: Boolean = true,
+    onToggleSoundEffects: (Boolean) -> Unit = {},
+    onPreviewCelebration: (CelebrationType) -> Unit = {},
     onSignOut: () -> Unit,
     scrollToTopTrigger: Int,
     scrollState: ScrollState = rememberScrollState(),
@@ -104,6 +120,7 @@ fun AnkiStatsProfileScreen(
     val context = LocalContext.current
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomClearance = LocalBottomBarClearance.current
+    var showLicensesDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(scrollToTopTrigger) {
         if (scrollToTopTrigger > 0) scrollState.animateScrollTo(0)
@@ -176,17 +193,129 @@ fun AnkiStatsProfileScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = data.profile.displayName.ifBlank { "Pembelajar Kitsune" },
+                            text = data.profile.displayName.ifBlank { if (isGuest) "Tamu Kitsune" else "Pembelajar Kitsune" },
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = userEmail?.takeIf { it.isNotBlank() }?.let { "$it • Tersinkron Cloud" }
-                                ?: "Tersinkronisasi Cloud Database",
+                            text = when {
+                                isGuest -> "Mode Tamu • Progres tersimpan lokal di perangkat"
+                                !userEmail.isNullOrBlank() -> "$userEmail • Tersinkron Cloud"
+                                else -> "Tersinkronisasi Cloud Database"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (isGuest) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ToriiOrange.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "Tamu",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = ToriiOrange,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 1-social. Leaderboard & Misi Mingguan Card
+            TactileCard(borderColor = KobanGold.copy(alpha = 0.6f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.EmojiEvents,
+                        contentDescription = null,
+                        tint = KobanGold,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Leaderboard & Misi Mingguan",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val rankText = data.myLeaderboardRank?.let { "Peringkat #$it" } ?: "Peringkat Cloud Aktif"
+                        val questText = if (data.claimableQuestCount > 0) {
+                            "${data.claimableQuestCount} hadiah misi siap diklaim!"
+                        } else {
+                            "${data.weeklyQuests.count { it.isCompleted }}/${data.weeklyQuests.size} misi selesai minggu ini"
+                        }
+                        Text(
+                            text = "$rankText • $questText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Tactile3DButton(
+                        text = if (data.claimableQuestCount > 0) "Klaim Misi (${data.claimableQuestCount})" else "Misi Mingguan",
+                        onClick = { onOpenLeaderboardQuests(0) },
+                        containerColor = MatchaGreen,
+                        shadowColor = MatchaGreenDark,
+                        modifier = Modifier.weight(1f),
+                        testTag = "stats_open_quests_button"
+                    )
+                    Tactile3DButton(
+                        text = "Leaderboard",
+                        onClick = { onOpenLeaderboardQuests(1) },
+                        containerColor = ToriiOrange,
+                        shadowColor = ToriiOrangeDark,
+                        modifier = Modifier.weight(1f),
+                        testTag = "stats_open_leaderboard_button"
+                    )
+                }
+            }
+
+            // 1a. Admin Dashboard Card (strictly visible only for verified admin account)
+            if (isAdmin) {
+                TactileCard(borderColor = FujiIndigo.copy(alpha = 0.6f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = FujiIndigo,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Dashboard Admin Database",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Pantau semua akun pengguna, progres SRS, streak, dan riwayat AI Kaiwa secara real-time.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Tactile3DButton(
+                        text = "Buka Dashboard Admin",
+                        onClick = onOpenAdminDashboard,
+                        leadingIcon = Icons.Filled.AdminPanelSettings,
+                        containerColor = FujiIndigo,
+                        shadowColor = SoraBlueDark,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "stats_open_admin_dashboard_button"
+                    )
                 }
             }
 
@@ -404,6 +533,22 @@ fun AnkiStatsProfileScreen(
                         onCheckedChange = { onUpdatePreferences(data.profile.showFurigana, it, data.dailyCardGoal) }
                     )
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Efek suara kuis & perayaan streak",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Switch(
+                        checked = soundEffectsEnabled,
+                        onCheckedChange = onToggleSoundEffects,
+                        modifier = Modifier.testTag("stats_sound_effects_switch")
+                    )
+                }
 
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -467,27 +612,113 @@ fun AnkiStatsProfileScreen(
                         }
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = onSendTestReminder,
-                    modifier = Modifier.fillMaxWidth()
+            }
+
+            // 6b. Tentang & Lisensi Materi (Wajib tampil sesuai lisensi dataset)
+            TactileCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Kirim Tes Notifikasi")
+                    Icon(
+                        imageVector = Icons.Filled.Info,
+                        contentDescription = null,
+                        tint = SoraBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Tentang & Lisensi Materi",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "165 deck • 10.081 kartu • 429 soal tryout (EDRDG CC BY-SA 4.0, MIT, ©The Japan Foundation)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { showLicensesDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("stats_open_licenses_button")
+                ) {
+                    Text("Lihat Atribusi & Lisensi Lengkap")
                 }
             }
 
-            // 7. Sign Out
+            // 7. Sign Out / Switch to Google Sign-In
             Tactile3DButton(
-                text = "Keluar Akun Google",
+                text = if (isGuest) "Masuk dengan Google (Sinkron Cloud)" else "Keluar Akun Google",
                 onClick = onSignOut,
                 leadingIcon = Icons.AutoMirrored.Filled.Logout,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                shadowColor = MaterialTheme.colorScheme.outline,
-                contentColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = if (isGuest) ToriiOrange else MaterialTheme.colorScheme.surfaceVariant,
+                shadowColor = if (isGuest) ToriiOrangeDark else MaterialTheme.colorScheme.outline,
+                contentColor = if (isGuest) Color.White else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.fillMaxWidth(),
                 testTag = "stats_sign_out_button"
             )
         }
+    }
+
+    if (showLicensesDialog) {
+        AlertDialog(
+            onDismissRequest = { showLicensesDialog = false },
+            title = {
+                Text(
+                    text = "Tentang & Lisensi Materi KitsuneGo",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Cakupan Materi (165 Deck • 10.081 Kartu • 429 Soal):",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "JLPT tidak menerbitkan daftar resmi kosakata, kanji, atau tata bahasa per level, dan soal ujian asli JLPT/JFT-Basic tidak dipublikasikan. Materi JLPT dan soal tryout di KitsuneGo adalah gabungan dataset terbuka komunitas berlisensi jelas dan soal latihan (simulasi format resmi).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Atribusi Dataset:",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "• Kanji: KANJIDIC2 / JMdict © Electronic Dictionary Research and Development Group (EDRDG), CC BY-SA 4.0; level JLPT oleh Jonathan Waller (tanos.co.uk), CC BY, melalui kanji-data oleh David Gouveia (MIT).\n" +
+                            "• Kotoba: OpenJLPT (CC BY-SA 4.0; hulu Jonathan Waller CC BY + JMdict CC BY-SA 4.0, contoh kalimat Tatoeba CC BY 2.0 FR) dan open-anki-jlpt-decks (MIT, data Jonathan Waller CC BY).\n" +
+                            "• Bunpou JLPT: nihongo-mono (MIT License, Copyright Stefanus Ndaru Wedhatama).\n" +
+                            "• Soal Latihan JLPT: Jake627520/japanese-kana-learning (MIT License, Copyright 2026 Jake Chiu).\n" +
+                            "• Materi Irodori (A1–A2) & 9 Contoh Soal Resmi JFT-Basic: ©The Japan Foundation.\n" +
+                            "• Arti & Penjelasan Bahasa Indonesia: materi lokal KitsuneGo + terjemahan Esum (12 Des 2026).",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Pemberitahuan Lisensi MIT (nihongo-mono & japanese-kana-learning):",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the \"Software\"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, subject to the above copyright notices and this permission notice being included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showLicensesDialog = false }) {
+                    Text("Tutup", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
 

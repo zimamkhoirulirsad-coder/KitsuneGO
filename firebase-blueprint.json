@@ -188,15 +188,21 @@
     },
     "KaiwaLog": {
       "title": "KaiwaLog",
-      "description": "Completed practice session log record.",
+      "description": "Completed practice or live voice Kaiwa session log record including full per-user transcript and Sensei coaching takeaways.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
         "scenarioId": { "type": "string", "description": "Phrase or scenario identifier." },
-        "mode": { "type": "string", "enum": ["pronunciation", "roleplay"], "description": "Practice mode." },
+        "scenarioTitle": { "type": "string", "description": "Human-readable scenario title (<= 120 chars)." },
+        "mode": { "type": "string", "enum": ["pronunciation", "roleplay", "voice_tektok"], "description": "Practice mode." },
         "score": { "type": "integer", "description": "Score (0-100)." },
         "xpEarned": { "type": "integer", "description": "XP awarded for this session." },
         "summary": { "type": "string", "description": "Short feedback summary." },
+        "transcriptJson": { "type": "string", "description": "Serialized JSON array of full conversation turns for the user's transcript archive." },
+        "senseiTakeaway": { "type": "string", "description": "Sensei coaching summary of what was learned and next focus." },
+        "focusTopics": { "type": "array", "description": "Topics practiced in this session (max 12)." },
+        "weakPoints": { "type": "array", "description": "Weak points noticed by Sensei (max 12)." },
+        "turnsCount": { "type": "integer", "description": "Total spoken learner turns in this session (0-200)." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()." }
       },
@@ -207,6 +213,221 @@
         "score",
         "xpEarned",
         "summary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SenseiMemory": {
+      "title": "SenseiMemory",
+      "description": "Adaptive per-user AI Sensei learner memory tracking strengths, weak areas, practiced topics, and personalized next focus.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "coachSummary": { "type": "string", "description": "Personalized Sensei note summarizing this learner's habits and progress." },
+        "strengths": { "type": "array", "description": "Skills and patterns the learner handles well (max 12)." },
+        "weakAreas": { "type": "array", "description": "Recurring grammar, vocabulary, or speaking points needing practice (max 12)." },
+        "recommendedNextTopic": { "type": "string", "description": "Concrete next topic Sensei recommends practicing." },
+        "recommendedScenarioId": { "type": "string", "description": "Recommended Kaiwa scenario preset ID." },
+        "practicedTopics": { "type": "array", "description": "Recent conversation topics completed (max 20)." },
+        "totalVoiceSessions": { "type": "integer", "description": "Total completed voice Kaiwa sessions." },
+        "totalVoiceTurns": { "type": "integer", "description": "Total spoken turns across voice Kaiwa sessions." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "coachSummary",
+        "strengths",
+        "weakAreas",
+        "recommendedNextTopic",
+        "recommendedScenarioId",
+        "practicedTopics",
+        "totalVoiceSessions",
+        "totalVoiceTurns",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Admin-published global announcement banner displayed on all learners' Lobby screens.",
+      "type": "object",
+      "properties": {
+        "announcementId": { "type": "string", "description": "Unique announcement document ID." },
+        "title": { "type": "string", "description": "Short announcement headline (1-100 chars)." },
+        "message": { "type": "string", "description": "Announcement body text (1-500 chars)." },
+        "accent": { "type": "string", "enum": ["TORII", "MATCHA", "SORA", "FUJI", "KOBAN", "SAKURA"], "description": "Banner accent theme." },
+        "active": { "type": "boolean", "description": "Whether the announcement is currently visible to learners." },
+        "createdBy": { "type": "string", "description": "Admin UID who created or updated the announcement." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "announcementId",
+        "title",
+        "message",
+        "accent",
+        "active",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GlobalDeck": {
+      "title": "GlobalDeck",
+      "description": "Official admin-published global flashcard deck visible to all signed-in learners.",
+      "type": "object",
+      "properties": {
+        "deckId": { "type": "string", "description": "Unique global deck identifier." },
+        "title": { "type": "string", "description": "Deck title (1-80 chars)." },
+        "subtitle": { "type": "string", "description": "Deck subtitle (0-160 chars)." },
+        "category": { "type": "string", "enum": ["IRODORI", "KANA", "KOTOBA", "KANJI", "BUNPOU", "CUSTOM"] },
+        "levelBadge": { "type": "string", "description": "Level badge label (0-32 chars)." },
+        "accent": { "type": "string", "enum": ["TORII", "MATCHA", "SORA", "FUJI", "KOBAN", "SAKURA"] },
+        "createdBy": { "type": "string", "description": "Admin UID." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "deckId",
+        "title",
+        "subtitle",
+        "category",
+        "levelBadge",
+        "accent",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "GlobalCard": {
+      "title": "GlobalCard",
+      "description": "Official admin-published flashcard belonging to a GlobalDeck.",
+      "type": "object",
+      "properties": {
+        "cardId": { "type": "string", "description": "Unique global card identifier." },
+        "deckId": { "type": "string", "description": "Parent GlobalDeck identifier." },
+        "category": { "type": "string", "enum": ["IRODORI", "KANA", "KOTOBA", "KANJI", "BUNPOU", "CUSTOM"] },
+        "front": { "type": "string", "description": "Front Japanese prompt (1-160 chars)." },
+        "reading": { "type": "string", "description": "Furigana reading (0-160 chars)." },
+        "romaji": { "type": "string", "description": "Romaji reading (0-160 chars)." },
+        "meaningId": { "type": "string", "description": "Indonesian meaning (1-240 chars)." },
+        "onyomi": { "type": "string", "description": "Kanji Onyomi (0-120 chars)." },
+        "kunyomi": { "type": "string", "description": "Kanji Kunyomi (0-120 chars)." },
+        "exampleJp": { "type": "string", "description": "Japanese example sentence (0-300 chars)." },
+        "exampleId": { "type": "string", "description": "Indonesian translation (0-300 chars)." },
+        "noteId": { "type": "string", "description": "Study note (0-400 chars)." },
+        "createdBy": { "type": "string", "description": "Admin UID." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "cardId",
+        "deckId",
+        "category",
+        "front",
+        "reading",
+        "romaji",
+        "meaningId",
+        "onyomi",
+        "kunyomi",
+        "exampleJp",
+        "exampleId",
+        "noteId",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "PII-free public ranking document synced by each authenticated learner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the learner." },
+        "displayName": { "type": "string", "description": "Public display nickname (1-80 chars)." },
+        "xp": { "type": "integer", "description": "Total accumulated XP." },
+        "weeklyXp": { "type": "integer", "description": "XP earned in the current ISO week." },
+        "weekKey": { "type": "string", "description": "ISO week key (e.g. 2026-W50)." },
+        "streakCount": { "type": "integer", "description": "Current study streak days." },
+        "japaneseLevel": { "type": "string", "enum": ["ABSOLUTE_BEGINNER", "BASIC_KANA", "JLPT_N5", "INTERMEDIATE_N4"] },
+        "masteredCount": { "type": "integer", "description": "Total mastered flashcards." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "xp",
+        "weeklyXp",
+        "weekKey",
+        "streakCount",
+        "japaneseLevel",
+        "masteredCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TryoutLog": {
+      "title": "TryoutLog",
+      "description": "Completed timed JLPT N5 or JFT-Basic mock exam record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "logId": { "type": "string" },
+        "examType": { "type": "string", "enum": ["JLPT_N5", "JLPT_N4", "JLPT_N3", "JFT_BASIC"] },
+        "scorePercent": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "passed": { "type": "boolean" },
+        "durationSeconds": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "vocabPercent": { "type": "integer" },
+        "grammarPercent": { "type": "integer" },
+        "listeningPercent": { "type": "integer" },
+        "weakestSection": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "logId",
+        "examType",
+        "scorePercent",
+        "correctCount",
+        "totalQuestions",
+        "passed",
+        "durationSeconds",
+        "xpEarned",
+        "vocabPercent",
+        "grammarPercent",
+        "listeningPercent",
+        "weakestSection",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WeeklyQuestClaim": {
+      "title": "WeeklyQuestClaim",
+      "description": "Immutable record of a claimed weekly quest reward to prevent double claiming across devices.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "claimId": { "type": "string" },
+        "weekKey": { "type": "string" },
+        "questId": { "type": "string" },
+        "rewardXp": { "type": "integer" },
+        "rewardGems": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "claimId",
+        "weekKey",
+        "questId",
+        "rewardXp",
+        "rewardGems",
         "createdAt",
         "updatedAt"
       ]
@@ -239,7 +460,35 @@
     },
     "/users/{userId}/kaiwaLogs/{logId}": {
       "schema": { "$ref": "#/entities/KaiwaLog" },
-      "description": "Practice session logs."
+      "description": "Practice & voice Kaiwa session logs with full per-user transcripts."
+    },
+    "/users/{userId}/senseiMemory/{docId}": {
+      "schema": { "$ref": "#/entities/SenseiMemory" },
+      "description": "Adaptive per-user AI Sensei learner memory and recommendations."
+    },
+    "/users/{userId}/tryoutLogs/{logId}": {
+      "schema": { "$ref": "#/entities/TryoutLog" },
+      "description": "Timed JLPT N5 and JFT-Basic mock exam history logs."
+    },
+    "/users/{userId}/weeklyQuestClaims/{claimId}": {
+      "schema": { "$ref": "#/entities/WeeklyQuestClaim" },
+      "description": "Claimed weekly quest rewards per ISO week."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Admin-managed global announcements displayed to learners."
+    },
+    "/globalDecks/{deckId}": {
+      "schema": { "$ref": "#/entities/GlobalDeck" },
+      "description": "Official admin-managed global flashcard decks."
+    },
+    "/globalCards/{cardId}": {
+      "schema": { "$ref": "#/entities/GlobalCard" },
+      "description": "Official admin-managed flashcards inside global decks."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public PII-free ranking entries for weekly XP, total XP, and streak leaderboards."
     }
   }
 }

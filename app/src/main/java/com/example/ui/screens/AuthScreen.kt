@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -71,7 +72,8 @@ import com.example.ui.theme.ToriiOrangeSoft
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -165,7 +167,7 @@ fun AuthScreen(
                 Spacer(Modifier.height(6.dp))
 
                 Text(
-                    text = "Aplikasi flashcard hafalan Bahasa Jepang ala Anki dengan jadwal Spaced Repetition (SM-2) untuk Kanji, Kotoba, Bunpou, Kana, dan deck buatanmu sendiri.",
+                    text = "Aplikasi flashcard hafalan Bahasa Jepang ala Anki dengan Spaced Repetition (SM-2) berisi 165 deck & 10.081 kartu Irodori A1–A2, JLPT N5–N3, Kana, serta deck buatanmu sendiri.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -179,7 +181,7 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FeatureBadge(Icons.Filled.Style, "SRS ala Anki", ToriiOrangeSoft, ToriiOrangeDark)
-                    FeatureBadge(Icons.Filled.MenuBook, "1.198 Kartu", SoraBlueSoft, SoraBlue)
+                    FeatureBadge(Icons.Filled.MenuBook, "10.081 Kartu", SoraBlueSoft, SoraBlue)
                     FeatureBadge(Icons.Filled.CloudDone, "Progres Cloud", MatchaGreenSoft, MatchaGreen)
                 }
 
@@ -247,12 +249,25 @@ fun AuthScreen(
                         modifier = Modifier.fillMaxWidth(),
                         testTag = "google_sign_in_button"
                     )
+
+                    Spacer(Modifier.height(10.dp))
+
+                    Tactile3DButton(
+                        text = "Masuk sebagai Tamu",
+                        onClick = onContinueAsGuest,
+                        leadingIcon = Icons.Filled.PersonOutline,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        shadowColor = MaterialTheme.colorScheme.outline,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "guest_sign_in_button"
+                    )
                 }
 
                 Spacer(Modifier.height(14.dp))
 
                 Text(
-                    text = "Masuk dengan akun Google agar seluruh progres hafalan, deck pribadi, streak, dan profil belajarmu tersimpan aman di cloud.",
+                    text = "Masuk dengan Google untuk sinkronisasi cloud & leaderboard, atau pilih Masuk sebagai Tamu untuk belajar lokal di perangkat ini.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center

@@ -137,10 +137,113 @@ service cloud.firestore {
     function isValidKaiwaLog(data, userId) {
       return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
              data.scenarioId is string && data.scenarioId.size() >= 1 && data.scenarioId.size() <= 64 &&
-             data.mode is string && data.mode.size() <= 20 && data.mode in ['pronunciation', 'roleplay'] &&
+             data.mode is string && data.mode.size() <= 20 && data.mode in ['pronunciation', 'roleplay', 'voice_tektok'] &&
              data.score is int && data.score >= 0 && data.score <= 100 &&
              data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 500 &&
              data.summary is string && data.summary.size() <= 400 &&
+             (!('scenarioTitle' in data) || (data.scenarioTitle is string && data.scenarioTitle.size() <= 120)) &&
+             (!('transcriptJson' in data) || (data.transcriptJson is string && data.transcriptJson.size() <= 40000)) &&
+             (!('senseiTakeaway' in data) || (data.senseiTakeaway is string && data.senseiTakeaway.size() <= 800)) &&
+             (!('focusTopics' in data) || (data.focusTopics is list && data.focusTopics.size() <= 12)) &&
+             (!('weakPoints' in data) || (data.weakPoints is list && data.weakPoints.size() <= 12)) &&
+             (!('turnsCount' in data) || (data.turnsCount is int && data.turnsCount >= 0 && data.turnsCount <= 200)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSenseiMemory(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.coachSummary is string && data.coachSummary.size() <= 1000 &&
+             data.strengths is list && data.strengths.size() <= 12 &&
+             data.weakAreas is list && data.weakAreas.size() <= 12 &&
+             data.recommendedNextTopic is string && data.recommendedNextTopic.size() <= 240 &&
+             data.recommendedScenarioId is string && data.recommendedScenarioId.size() <= 64 &&
+             data.practicedTopics is list && data.practicedTopics.size() <= 20 &&
+             data.totalVoiceSessions is int && data.totalVoiceSessions >= 0 && data.totalVoiceSessions <= 100000 &&
+             data.totalVoiceTurns is int && data.totalVoiceTurns >= 0 && data.totalVoiceTurns <= 1000000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTryoutLog(data, userId, logId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.logId is string && data.logId == logId && data.logId.size() >= 1 && data.logId.size() <= 64 &&
+             data.examType is string && data.examType.size() <= 20 && data.examType in ['JLPT_N5', 'JLPT_N4', 'JLPT_N3', 'JFT_BASIC'] &&
+             data.scorePercent is int && data.scorePercent >= 0 && data.scorePercent <= 100 &&
+             data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 100 &&
+             data.passed is bool &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 7200 &&
+             data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 1000 &&
+             data.vocabPercent is int && data.vocabPercent >= 0 && data.vocabPercent <= 100 &&
+             data.grammarPercent is int && data.grammarPercent >= 0 && data.grammarPercent <= 100 &&
+             data.listeningPercent is int && data.listeningPercent >= 0 && data.listeningPercent <= 100 &&
+             data.weakestSection is string && data.weakestSection.size() <= 64 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWeeklyQuestClaim(data, userId, claimId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.claimId is string && data.claimId == claimId && data.claimId.size() >= 1 && data.claimId.size() <= 80 &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 16 &&
+             data.questId is string && data.questId.size() >= 1 && data.questId.size() <= 64 &&
+             data.rewardXp is int && data.rewardXp >= 0 && data.rewardXp <= 1000 &&
+             data.rewardGems is int && data.rewardGems >= 0 && data.rewardGems <= 500 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAnnouncement(data, announcementId) {
+      return data.announcementId is string && data.announcementId == announcementId && data.announcementId.size() >= 1 && data.announcementId.size() <= 64 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+             data.accent is string && data.accent.size() <= 20 && data.accent in ['TORII', 'MATCHA', 'SORA', 'FUJI', 'KOBAN', 'SAKURA'] &&
+             data.active is bool &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGlobalDeck(data, deckId) {
+      return data.deckId is string && data.deckId == deckId && data.deckId.size() >= 1 && data.deckId.size() <= 64 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 160 &&
+             data.category is string && data.category.size() <= 20 && data.category in ['IRODORI', 'KANA', 'KOTOBA', 'KANJI', 'BUNPOU', 'CUSTOM'] &&
+             data.levelBadge is string && data.levelBadge.size() <= 32 &&
+             data.accent is string && data.accent.size() <= 20 && data.accent in ['TORII', 'MATCHA', 'SORA', 'FUJI', 'KOBAN', 'SAKURA'] &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGlobalCard(data, cardId) {
+      return data.cardId is string && data.cardId == cardId && data.cardId.size() >= 1 && data.cardId.size() <= 64 &&
+             data.deckId is string && data.deckId.size() >= 1 && data.deckId.size() <= 64 &&
+             data.category is string && data.category.size() <= 20 && data.category in ['IRODORI', 'KANA', 'KOTOBA', 'KANJI', 'BUNPOU', 'CUSTOM'] &&
+             data.front is string && data.front.size() >= 1 && data.front.size() <= 160 &&
+             data.reading is string && data.reading.size() <= 160 &&
+             data.romaji is string && data.romaji.size() <= 160 &&
+             data.meaningId is string && data.meaningId.size() >= 1 && data.meaningId.size() <= 240 &&
+             data.onyomi is string && data.onyomi.size() <= 120 &&
+             data.kunyomi is string && data.kunyomi.size() <= 120 &&
+             data.exampleJp is string && data.exampleJp.size() <= 300 &&
+             data.exampleId is string && data.exampleId.size() <= 300 &&
+             data.noteId is string && data.noteId.size() <= 400 &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.xp is int && data.xp >= 0 && data.xp <= 10000000 &&
+             data.weeklyXp is int && data.weeklyXp >= 0 && data.weeklyXp <= 1000000 &&
+             data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 16 &&
+             data.streakCount is int && data.streakCount >= 0 && data.streakCount <= 10000 &&
+             data.japaneseLevel is string && data.japaneseLevel.size() <= 40 && data.japaneseLevel in ['ABSOLUTE_BEGINNER', 'BASIC_KANA', 'JLPT_N5', 'INTERMEDIATE_N4'] &&
+             data.masteredCount is int && data.masteredCount >= 0 && data.masteredCount <= 100000 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -346,7 +449,7 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(dateKey);
       }
 
-      // Subcollection: Kaiwa Session Logs
+      // Subcollection: Kaiwa Session Logs (with full per-user voice transcripts)
       match /kaiwaLogs/{logId} {
         allow get: if (isOwner(userId) || isAdmin()) && isValidId(logId);
         allow list: if isOwner(userId) || isAdmin();
@@ -358,14 +461,218 @@ service cloud.firestore {
                            'xpEarned', 'summary', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'scenarioId', 'mode', 'score',
-                           'xpEarned', 'summary', 'createdAt', 'updatedAt'
+                           'userId', 'scenarioId', 'scenarioTitle', 'mode', 'score',
+                           'xpEarned', 'summary', 'transcriptJson', 'senseiTakeaway',
+                           'focusTopics', 'weakPoints', 'turnsCount',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidKaiwaLog(incoming(), userId);
 
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(logId);
       }
+
+      // Subcollection: Adaptive AI Sensei Learner Memory
+      match /senseiMemory/{docId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(docId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'coachSummary', 'strengths', 'weakAreas',
+                           'recommendedNextTopic', 'recommendedScenarioId', 'practicedTopics',
+                           'totalVoiceSessions', 'totalVoiceTurns', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'coachSummary', 'strengths', 'weakAreas',
+                           'recommendedNextTopic', 'recommendedScenarioId', 'practicedTopics',
+                           'totalVoiceSessions', 'totalVoiceTurns', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSenseiMemory(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         isValidSenseiMemory(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'coachSummary', 'strengths', 'weakAreas',
+                           'recommendedNextTopic', 'recommendedScenarioId', 'practicedTopics',
+                           'totalVoiceSessions', 'totalVoiceTurns', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(docId);
+      }
+
+      // Subcollection: Timed Tryout Exam Logs (JLPT N5 / JFT-Basic)
+      match /tryoutLogs/{logId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(logId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'logId', 'examType', 'scorePercent', 'correctCount',
+                           'totalQuestions', 'passed', 'durationSeconds', 'xpEarned',
+                           'vocabPercent', 'grammarPercent', 'listeningPercent',
+                           'weakestSection', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'logId', 'examType', 'scorePercent', 'correctCount',
+                           'totalQuestions', 'passed', 'durationSeconds', 'xpEarned',
+                           'vocabPercent', 'grammarPercent', 'listeningPercent',
+                           'weakestSection', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTryoutLog(incoming(), userId, logId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      // Subcollection: Claimed Weekly Quests
+      match /weeklyQuestClaims/{claimId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(claimId);
+        allow list: if isOwner(userId) || isAdmin();
+
+        allow create: if isOwner(userId) &&
+                         isValidId(claimId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'claimId', 'weekKey', 'questId',
+                           'rewardXp', 'rewardGems', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'claimId', 'weekKey', 'questId',
+                           'rewardXp', 'rewardGems', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWeeklyQuestClaim(incoming(), userId, claimId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(claimId);
+      }
+    }
+
+    // Top-level Collection: Global Admin Announcements
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       incoming().keys().hasAll([
+                         'announcementId', 'title', 'message', 'accent',
+                         'active', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'announcementId', 'title', 'message', 'accent',
+                         'active', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAnnouncement(incoming(), announcementId);
+
+      allow update: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming(), announcementId) &&
+                       incoming().announcementId == existing().announcementId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'message', 'accent', 'active', 'createdBy', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(announcementId);
+    }
+
+    // Top-level Collection: Official Global Flashcard Decks
+    match /globalDecks/{deckId} {
+      allow get: if isSignedIn() && isValidId(deckId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(deckId) &&
+                       incoming().keys().hasAll([
+                         'deckId', 'title', 'subtitle', 'category', 'levelBadge',
+                         'accent', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'deckId', 'title', 'subtitle', 'category', 'levelBadge',
+                         'accent', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidGlobalDeck(incoming(), deckId);
+
+      allow update: if isAdmin() &&
+                       isValidId(deckId) &&
+                       isValidGlobalDeck(incoming(), deckId) &&
+                       incoming().deckId == existing().deckId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'subtitle', 'category', 'levelBadge', 'accent', 'createdBy', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(deckId);
+    }
+
+    // Top-level Collection: Official Global Flashcards
+    match /globalCards/{cardId} {
+      allow get: if isSignedIn() && isValidId(cardId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(cardId) &&
+                       incoming().keys().hasAll([
+                         'cardId', 'deckId', 'category', 'front', 'reading', 'romaji',
+                         'meaningId', 'onyomi', 'kunyomi', 'exampleJp', 'exampleId',
+                         'noteId', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'cardId', 'deckId', 'category', 'front', 'reading', 'romaji',
+                         'meaningId', 'onyomi', 'kunyomi', 'exampleJp', 'exampleId',
+                         'noteId', 'createdBy', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidGlobalCard(incoming(), cardId);
+
+      allow update: if isAdmin() &&
+                       isValidId(cardId) &&
+                       isValidGlobalCard(incoming(), cardId) &&
+                       incoming().cardId == existing().cardId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'deckId', 'category', 'front', 'reading', 'romaji', 'meaningId',
+                         'onyomi', 'kunyomi', 'exampleJp', 'exampleId', 'noteId',
+                         'createdBy', 'updatedAt'
+                       ]);
+
+      allow delete: if isAdmin() && isValidId(cardId);
+    }
+
+    // Top-level Collection: Public PII-free Leaderboard
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'xp', 'weeklyXp', 'weekKey',
+                         'streakCount', 'japaneseLevel', 'masteredCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'xp', 'weeklyXp', 'weekKey',
+                         'streakCount', 'japaneseLevel', 'masteredCount',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidLeaderboardEntry(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidLeaderboardEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'xp', 'weeklyXp', 'weekKey',
+                         'streakCount', 'japaneseLevel', 'masteredCount', 'updatedAt'
+                       ]);
+
+      allow delete: if (isOwner(userId) || isAdmin()) && isValidId(userId);
     }
   }
 }

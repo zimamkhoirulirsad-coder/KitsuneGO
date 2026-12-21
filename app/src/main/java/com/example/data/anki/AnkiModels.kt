@@ -3,7 +3,7 @@ package com.example.data.anki
 import androidx.compose.runtime.Immutable
 
 enum class DeckCategory(val labelId: String) {
-    IRODORI("Irodori 入門"),
+    IRODORI("Irodori"),
     KANA("Kana"),
     KOTOBA("Kotoba"),
     KANJI("Kanji"),
@@ -47,7 +47,8 @@ data class FlashcardDeck(
     val category: DeckCategory,
     val levelBadge: String,
     val accent: DeckAccent,
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val isGlobal: Boolean = false
 )
 
 @Immutable
@@ -67,7 +68,8 @@ data class FlashcardItem(
     val exampleId: String = "",
     val noteId: String = "",
     val tag: String = "",
-    val isCustom: Boolean = false
+    val isCustom: Boolean = false,
+    val isGlobal: Boolean = false
 ) {
     /** Fast zero-allocation case-insensitive match for instant browser search. */
     fun matchesQuery(query: String): Boolean {

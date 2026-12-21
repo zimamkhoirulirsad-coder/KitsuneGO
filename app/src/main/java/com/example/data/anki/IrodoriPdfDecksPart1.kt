@@ -2,29 +2,29 @@ package com.example.data.anki
 
 /**
  * Complete Irodori Starter (いろどり入門) Kotoba & Kanji flashcards from the user's 24-page PDF
- * (第1課 – 第18課). Part 1 contains deck definitions, kana-to-romaji helper, and Bab 1–6 (206 cards).
+ * (第1課 – 第18課). Part 1 contains deck definitions, kana-to-romaji helper, and Bab 1–6 (198 cards, dibersihkan & didedupe 11 Des 2026).
  */
 object IrodoriPdfDecks {
 
     val decks: List<FlashcardDeck> = listOf(
         FlashcardDeck("deck_irodori_01", "Irodori 入門 • Bab 1", "第1課 • Salam, sapaan & ungkapan awal", DeckCategory.IRODORI, "第1課 • 37", DeckAccent.TORII),
         FlashcardDeck("deck_irodori_02", "Irodori 入門 • Bab 2", "第2課 • Bertanya ulang, kelas & bahasa serapan", DeckCategory.IRODORI, "第2課 • 25", DeckAccent.FUJI),
-        FlashcardDeck("deck_irodori_03", "Irodori 入門 • Bab 3", "第3課 • Perkenalan diri, formulir & identitas", DeckCategory.IRODORI, "第3課 • 35", DeckAccent.SAKURA),
-        FlashcardDeck("deck_irodori_04", "Irodori 入門 • Bab 4", "第4課 • Keluarga, tempat kerja & usia", DeckCategory.IRODORI, "第4課 • 46", DeckAccent.SORA),
+        FlashcardDeck("deck_irodori_03", "Irodori 入門 • Bab 3", "第3課 • Perkenalan diri, formulir & identitas", DeckCategory.IRODORI, "第3課 • 31", DeckAccent.SAKURA),
+        FlashcardDeck("deck_irodori_04", "Irodori 入門 • Bab 4", "第4課 • Keluarga, tempat kerja & usia", DeckCategory.IRODORI, "第4課 • 42", DeckAccent.SORA),
         FlashcardDeck("deck_irodori_05", "Irodori 入門 • Bab 5", "第5課 • Makanan khas Jepang & kesukaan", DeckCategory.IRODORI, "第5課 • 33", DeckAccent.MATCHA),
         FlashcardDeck("deck_irodori_06", "Irodori 入門 • Bab 6", "第6課 • Memesan makanan di kedai & restoran", DeckCategory.IRODORI, "第6課 • 30", DeckAccent.FUJI),
         FlashcardDeck("deck_irodori_07", "Irodori 入門 • Bab 7", "第7課 • Rumah, ruangan & peralatan elektronik", DeckCategory.IRODORI, "第7課 • 62", DeckAccent.MATCHA),
-        FlashcardDeck("deck_irodori_08", "Irodori 入門 • Bab 8", "第8課 • Kantor, fasilitas kerja & posisi benda", DeckCategory.IRODORI, "第8課 • 38", DeckAccent.FUJI),
-        FlashcardDeck("deck_irodori_09", "Irodori 入門 • Bab 9", "第9課 • Jam, hari, jadwal & rutinitas kerja", DeckCategory.IRODORI, "第9課 • 57", DeckAccent.SORA),
-        FlashcardDeck("deck_irodori_10", "Irodori 入門 • Bab 10", "第10課 • Instruksi kerja, alat kantor & barang", DeckCategory.IRODORI, "第10課 • 73", DeckAccent.KOBAN),
-        FlashcardDeck("deck_irodori_11", "Irodori 入門 • Bab 11", "第11課 • Hobi, olahraga, film & waktu luang", DeckCategory.IRODORI, "第11課 • 39", DeckAccent.SORA),
-        FlashcardDeck("deck_irodori_12", "Irodori 入門 • Bab 12", "第12課 • Festival, acara & mengajak teman", DeckCategory.IRODORI, "第12課 • 38", DeckAccent.MATCHA),
-        FlashcardDeck("deck_irodori_13", "Irodori 入門 • Bab 13", "第13課 • Transportasi, stasiun & rute kereta", DeckCategory.IRODORI, "第13課 • 64", DeckAccent.SORA),
-        FlashcardDeck("deck_irodori_14", "Irodori 入門 • Bab 14", "第14課 • Bangunan, kota & papan petunjuk", DeckCategory.IRODORI, "第14課 • 65", DeckAccent.FUJI),
-        FlashcardDeck("deck_irodori_15", "Irodori 入門 • Bab 15", "第15課 • Belanja, lantai mal & pakaian", DeckCategory.IRODORI, "第15課 • 68", DeckAccent.KOBAN),
-        FlashcardDeck("deck_irodori_16", "Irodori 入門 • Bab 16", "第16課 • Harga, kasir, jajanan & diskon", DeckCategory.IRODORI, "第16課 • 55", DeckAccent.KOBAN),
-        FlashcardDeck("deck_irodori_17", "Irodori 入門 • Bab 17", "第17課 • Liburan, kesan & tempat wisata", DeckCategory.IRODORI, "第17課 • 52", DeckAccent.MATCHA),
-        FlashcardDeck("deck_irodori_18", "Irodori 入門 • Bab 18", "第18課 • Rencana libur panjang & tamasya", DeckCategory.IRODORI, "第18課 • 24", DeckAccent.SORA)
+        FlashcardDeck("deck_irodori_08", "Irodori 入門 • Bab 8", "第8課 • Kantor, fasilitas kerja & posisi benda", DeckCategory.IRODORI, "第8課 • 31", DeckAccent.FUJI),
+        FlashcardDeck("deck_irodori_09", "Irodori 入門 • Bab 9", "第9課 • Jam, hari, jadwal & rutinitas kerja", DeckCategory.IRODORI, "第9課 • 51", DeckAccent.SORA),
+        FlashcardDeck("deck_irodori_10", "Irodori 入門 • Bab 10", "第10課 • Instruksi kerja, alat kantor & barang", DeckCategory.IRODORI, "第10課 • 61", DeckAccent.KOBAN),
+        FlashcardDeck("deck_irodori_11", "Irodori 入門 • Bab 11", "第11課 • Hobi, olahraga, film & waktu luang", DeckCategory.IRODORI, "第11課 • 34", DeckAccent.SORA),
+        FlashcardDeck("deck_irodori_12", "Irodori 入門 • Bab 12", "第12課 • Festival, acara & mengajak teman", DeckCategory.IRODORI, "第12課 • 32", DeckAccent.MATCHA),
+        FlashcardDeck("deck_irodori_13", "Irodori 入門 • Bab 13", "第13課 • Transportasi, stasiun & rute kereta", DeckCategory.IRODORI, "第13課 • 63", DeckAccent.SORA),
+        FlashcardDeck("deck_irodori_14", "Irodori 入門 • Bab 14", "第14課 • Bangunan, kota & papan petunjuk", DeckCategory.IRODORI, "第14課 • 47", DeckAccent.FUJI),
+        FlashcardDeck("deck_irodori_15", "Irodori 入門 • Bab 15", "第15課 • Belanja, lantai mal & pakaian", DeckCategory.IRODORI, "第15課 • 64", DeckAccent.KOBAN),
+        FlashcardDeck("deck_irodori_16", "Irodori 入門 • Bab 16", "第16課 • Harga, kasir, jajanan & diskon", DeckCategory.IRODORI, "第16課 • 48", DeckAccent.KOBAN),
+        FlashcardDeck("deck_irodori_17", "Irodori 入門 • Bab 17", "第17課 • Liburan, kesan & tempat wisata", DeckCategory.IRODORI, "第17課 • 39", DeckAccent.MATCHA),
+        FlashcardDeck("deck_irodori_18", "Irodori 入門 • Bab 18", "第18課 • Rencana libur panjang & tamasya", DeckCategory.IRODORI, "第18課 • 21", DeckAccent.SORA)
     )
 
     internal fun card(
@@ -159,7 +159,7 @@ object IrodoriPdfDecks {
     // --- Bab 1 (第1課: 37 kartu) ---
     private val bab01 by lazy { buildLesson(1, listOf(
         Triple("初めて", "はじめて", "Pertama kalinya"),
-        Triple("母語", "ぼご", "Bahasa utama, bahasa sehari-hari"),
+        Triple("母語", "ぼご", "Bahasa ibu"),
         Triple("別れる", "わかれる", "Berpisah"),
         Triple("挨拶", "あいさつ", "Salam, sapaan"),
         Triple("時間", "じかん", "Waktu"),
@@ -229,13 +229,11 @@ object IrodoriPdfDecks {
     // --- Bab 3 (第3課: 35 kartu) ---
     private val bab03 by lazy { buildLesson(3, listOf(
         Triple("事", "こと", "Hal, tentang"),
-        Triple("初めて", "はじめて", "Pertama kalinya"),
         Triple("自己紹介", "じこしょうかい", "Perkenalan diri"),
         Triple("とき", "とき", "Ketika"),
         Triple("名前", "なまえ", "Nama"),
-        Triple("出身", "しゅっしん", "Tempat kelahiran"),
+        Triple("出身", "しゅっしん", "Asal (daerah/negara asal)"),
         Triple("簡単な", "かんたんな", "Mudah, gampang, sederhana"),
-        Triple("確認する", "かくにんする", "Memastikan"),
         Triple("設定", "せってい", "Menyetel, men-setting"),
         Triple("記入例", "きにゅうれい", "Contoh pengisian data dll."),
         Triple("自分", "じぶん", "Diri pribadi"),
@@ -251,14 +249,12 @@ object IrodoriPdfDecks {
         Triple("ベトナム", "ベトナム", "Vietnam"),
         Triple("カンボジア", "カンボジア", "Kamboja"),
         Triple("文末", "ぶんまつ", "Akhir kalimat"),
-        Triple("意味", "いみ", "Arti"),
         Triple("否定", "ひてい", "Penolakan"),
-        Triple("お互いに", "おたがいに", "Saling"),
         Triple("申込書", "もうしこみしょ", "Form pendaftaran"),
         Triple("氏名", "しめい", "Nama"),
         Triple("国籍", "こくせき", "Kewarganegaraan"),
         Triple("生年月日", "せいねんがっぴ", "Tanggal lahir"),
-        Triple("書き込み", "かきこみ", "Menulis-nulis"),
+        Triple("書き込み", "かきこみ", "Tulisan / kiriman tulisan (komentar)"),
         Triple("イベント", "イベント", "Event, perayaan, festival"),
         Triple("連絡先", "れんらくさき", "Tempat menghubungi"),
         Triple("電話番号", "でんわばんごう", "Nomor telepon"),
@@ -286,14 +282,11 @@ object IrodoriPdfDecks {
         Triple("夫", "おっと", "Suami"),
         Triple("妻", "つま", "Istri"),
         Triple("子供", "こども", "Anak"),
-        Triple("場面", "ばめん", "Situasi, kondisi, adegan"),
         Triple("近所", "きんじょ", "Tetangga"),
-        Triple("職場", "しょくば", "Tempat kerja"),
         Triple("工場", "こうじょう", "Pabrik"),
         Triple("事務所", "じむしょ", "Kantor"),
         Triple("働く", "はたらく", "Bekerja"),
         Triple("いっしょに", "いっしょに", "Bersama-sama"),
-        Triple("イベント", "イベント", "Event / perayaan / festival"),
         Triple("会場", "かいじょう", "Ruang pertemuan"),
         Triple("同僚", "どうりょう", "Teman kerja"),
         Triple("連れて来ます", "つれてきます", "Datang membawa (teman dll.)"),
@@ -309,7 +302,6 @@ object IrodoriPdfDecks {
         Triple("最高", "さいこう", "Paling tinggi, paling baik"),
         Triple("誕生日", "たんじょうび", "Ulang tahun"),
         Triple("お天気", "おてんき", "Cuaca"),
-        Triple("書き込み", "かきこみ", "Menulis-nulis"),
         Triple("印", "しるし", "Tanda, petunjuk"),
         Triple("推測する", "すいそくする", "Memperkirakan"),
         Triple("ツーショット", "ツーショット", "2 orang, berdua")

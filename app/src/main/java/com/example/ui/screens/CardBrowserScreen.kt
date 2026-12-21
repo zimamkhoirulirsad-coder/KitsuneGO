@@ -31,11 +31,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -47,6 +51,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -69,7 +76,13 @@ import com.example.data.anki.CardSrsProgress
 import com.example.data.anki.CardSrsState
 import com.example.data.anki.DeckCategory
 import com.example.data.anki.FlashcardItem
+import com.example.data.audio.rememberJapaneseTtsPlayer
+import com.example.data.yomitan.YomitanDictionaryInfo
+import com.example.data.yomitan.YomitanDictionaryRepository
+import com.example.data.yomitan.YomitanEntryKind
+import com.example.data.yomitan.YomitanImportUiState
 import com.example.ui.components.LocalBottomBarClearance
+import com.example.ui.components.YomitanDictionarySheet
 import com.example.ui.components.lightweightLiquidGlass
 import com.example.ui.components.liquidGlassRim
 import com.example.ui.theme.FujiIndigo
@@ -112,6 +125,10 @@ fun CardBrowserScreen(
     ) -> Unit,
     onDeleteCustomCard: (cardId: String) -> Unit,
     onResetCardSrs: (cardId: String) -> Unit,
+    onAskAiSensei: (FlashcardItem) -> Unit = {},
+    yomitanRepository: YomitanDictionaryRepository? = null,
+    yomitanDictionaries: List<YomitanDictionaryInfo> = emptyList(),
+    yomitanImportState: YomitanImportUiState = YomitanImportUiState.Idle,
     scrollToTopTrigger: Int,
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
@@ -123,11 +140,13 @@ fun CardBrowserScreen(
     }
 
     var query by remember { mutableStateOf("") }
+    var selectedBrowserMode by remember { mutableStateOf(0) } // 0 = Kartu Deck, 1 = Kamus Yomitan
     var selectedDeckId by remember { mutableStateOf<String?>(null) }
     var srsFilter by remember { mutableStateOf(BrowserSrsFilter.ALL) }
     var inspectedCard by remember { mutableStateOf<FlashcardItem?>(null) }
     var editingCard by remember { mutableStateOf<FlashcardItem?>(null) }
     var showAddCardSheet by remember { mutableStateOf(false) }
+    var showYomitanSheet by remember { mutableStateOf(false) }
 
     val deckTitleMap = remember(data.decks) {
         data.decks.associate { it.id to it.title }
@@ -194,38 +213,79 @@ fun CardBrowserScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Jelajah Kartu",
+                        text = if (selectedBrowserMode == 0) "Jelajah Kartu" else "Kamus Yomitan",
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "Menampilkan ${filteredCards.size} dari ${data.allCards.size} kartu",
+                        text = if (selectedBrowserMode == 0) {
+                            "Menampilkan ${filteredCards.size} dari ${data.allCards.size} kartu"
+                        } else {
+                            if (yomitanDictionaries.isEmpty()) {
+                                "Upload kamus .zip Yomitan untuk pencarian offline"
+                            } else {
+                                "${yomitanDictionaries.size} kamus terpasang"
+                            }
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MatchaGreen,
-                    modifier = Modifier
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .liquidGlassRim(RoundedCornerShape(14.dp))
-                        .clickable { showAddCardSheet = true }
-                        .testTag("browser_add_card_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (yomitanRepository != null) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = FujiIndigo.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, FujiIndigo.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { showYomitanSheet = true }
+                                .testTag("browser_yomitan_manage_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.MenuBook,
+                                    contentDescription = "Kelola kamus Yomitan",
+                                    tint = FujiIndigo,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (yomitanDictionaries.isEmpty()) "Upload" else "${yomitanDictionaries.size}",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = FujiIndigo
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MatchaGreen,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .liquidGlassRim(RoundedCornerShape(14.dp))
+                            .clickable { showAddCardSheet = true }
+                            .testTag("browser_add_card_button")
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Tambah kartu", tint = Color.White, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Kartu",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Tambah kartu", tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Kartu",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -235,7 +295,12 @@ fun CardBrowserScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Cari kanji, hiragana, romaji, atau arti...") },
+                placeholder = {
+                    Text(
+                        if (selectedBrowserMode == 0) "Cari kanji, hiragana, romaji, atau arti..."
+                        else "Cari kata, kanji, bacaan, atau arti di kamus..."
+                    )
+                },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 trailingIcon = {
                     if (query.isNotEmpty()) {
@@ -264,12 +329,77 @@ fun CardBrowserScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            // Lazy Deck filter chips (avoids eagerly composing all 25 chips on frame 1)
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            // Mode Switcher: Kartu Deck vs Kamus Yomitan
+            if (yomitanRepository != null) {
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = metrics.horizontalPadding)
+                ) {
+                    SegmentedButton(
+                        selected = selectedBrowserMode == 0,
+                        onClick = { selectedBrowserMode = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2),
+                        icon = { Icon(Icons.Filled.Style, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("browser_mode_cards")
+                    ) {
+                        Text("Kartu Deck", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    SegmentedButton(
+                        selected = selectedBrowserMode == 1,
+                        onClick = { selectedBrowserMode = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        icon = { Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("browser_mode_yomitan")
+                    ) {
+                        Text(
+                            text = if (yomitanDictionaries.isEmpty()) "Kamus Yomitan" else "Kamus (${yomitanDictionaries.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (selectedBrowserMode == 1 && yomitanRepository != null) {
+                YomitanBrowserSection(
+                    query = query,
+                    dictionaries = yomitanDictionaries,
+                    repository = yomitanRepository,
+                    horizontalPadding = metrics.horizontalPadding,
+                    bottomPadding = bottomClearance + navBarBottom + 16.dp,
+                    useTwoColumns = useTwoColumns,
+                    onOpenUploadManager = { showYomitanSheet = true },
+                    onSaveEntryAsCard = { entry ->
+                        val targetDeckId = data.decks.firstOrNull { it.isCustom }?.id
+                            ?: data.decks.firstOrNull()?.id
+                            ?: return@YomitanBrowserSection
+                        onSaveCard(
+                            null,
+                            targetDeckId,
+                            if (entry.kind == YomitanEntryKind.KANJI) DeckCategory.KANJI else DeckCategory.KOTOBA,
+                            entry.expression,
+                            if (entry.kind == YomitanEntryKind.KANJI) "" else entry.reading,
+                            "",
+                            entry.glossary.lineSequence().firstOrNull().orEmpty().take(240),
+                            entry.onyomi,
+                            entry.kunyomi,
+                            "",
+                            "",
+                            "Sumber kamus: ${entry.dictTitle}"
+                        )
+                    },
+                    onAskAiSensei = onAskAiSensei,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                // Lazy Deck filter chips (avoids eagerly composing all 25 chips on frame 1)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = metrics.horizontalPadding),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                 item(key = "deck_filter_all") {
                     FilterChip(
                         selected = selectedDeckId == null,
@@ -374,6 +504,7 @@ fun CardBrowserScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -389,6 +520,11 @@ fun CardBrowserScreen(
                 card = cardToInspect,
                 deckTitle = deckTitleMap[cardToInspect.deckId].orEmpty(),
                 progress = data.srsProgress[cardToInspect.id],
+                onAskAiSensei = {
+                    val target = cardToInspect
+                    inspectedCard = null
+                    onAskAiSensei(target)
+                },
                 onResetSrs = {
                     onResetCardSrs(cardToInspect.id)
                     inspectedCard = null
@@ -455,6 +591,17 @@ fun CardBrowserScreen(
                 }
             )
         }
+    }
+
+    if (showYomitanSheet && yomitanRepository != null) {
+        YomitanDictionarySheet(
+            dictionaries = yomitanDictionaries,
+            importState = yomitanImportState,
+            onPickZipUri = { uri -> yomitanRepository.importDictionaryZip(uri) },
+            onDeleteDictionary = { id -> yomitanRepository.deleteDictionary(id) },
+            onClearImportStatus = { yomitanRepository.clearImportStatus() },
+            onDismiss = { showYomitanSheet = false }
+        )
     }
 }
 
@@ -551,10 +698,12 @@ private fun CardDetailSheet(
     card: FlashcardItem,
     deckTitle: String,
     progress: CardSrsProgress?,
+    onAskAiSensei: () -> Unit,
     onResetSrs: () -> Unit,
     onEdit: (() -> Unit)?,
     onDelete: (() -> Unit)?
 ) {
+    val tts = rememberJapaneseTtsPlayer()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -562,11 +711,56 @@ private fun CardDetailSheet(
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            text = deckTitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = ToriiOrange
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = deckTitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = ToriiOrange,
+                modifier = Modifier.weight(1f)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = SoraBlue.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            val spoken = if (card.reading.isNotBlank() && card.front.length == 1) card.reading else card.front
+                            tts.speak(spoken)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.VolumeUp, contentDescription = "Putar suara", tint = SoraBlue, modifier = Modifier.size(16.dp))
+                        Text("Dengar", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = SoraBlue)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = FujiIndigo.copy(alpha = 0.15f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onAskAiSensei)
+                        .testTag("browser_card_ai_sensei_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.AutoAwesome, contentDescription = "Tanya AI Sensei", tint = FujiIndigo, modifier = Modifier.size(16.dp))
+                        Text("AI Sensei", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = FujiIndigo)
+                    }
+                }
+            }
+        }
         Text(
             text = card.front,
             style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),

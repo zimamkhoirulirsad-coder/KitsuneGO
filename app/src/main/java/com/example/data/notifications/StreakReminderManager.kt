@@ -27,10 +27,11 @@ private const val REMINDER_REQUEST_CODE = 4202
 /**
  * Returns a deterministic daily Kanji/Kotoba flashcard based on the calendar day of year.
  */
-fun getDailyFlashcardSpotlight(): FlashcardItem {
+fun getDailyFlashcardSpotlight(): FlashcardItem? {
     val cards = AnkiDeckCatalog.builtInCards.filter {
         it.category == DeckCategory.KANJI || it.category == DeckCategory.KOTOBA
     }.ifEmpty { AnkiDeckCatalog.builtInCards }
+    if (cards.isEmpty()) return null
     val dayOfYear = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
     return cards[dayOfYear % cards.size]
 }
@@ -109,16 +110,23 @@ object StreakReminderScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val readingHint = card.reading.ifBlank { card.romaji }
+        val contentText = if (card != null) {
+            val readingHint = card.reading.ifBlank { card.romaji }
+            "Kartu hari ini: ${card.front} ($readingHint) = ${card.meaningId}"
+        } else {
+            "Yuk buka KitsuneGo dan jaga streak belajar harianmu hari ini!"
+        }
+        val bigText = if (card != null) {
+            val readingHint = card.reading.ifBlank { card.romaji }
+            "Yuk jaga streak hafalanmu hari ini! Kartu sorotan: ${card.front} ($readingHint) — ${card.meaningId}."
+        } else {
+            "Yuk buka KitsuneGo untuk mengulas kartu hafalan dan mempertahankan streak harianmu!"
+        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Waktunya ulas flashcard KitsuneGo!")
-            .setContentText("Kartu hari ini: ${card.front} ($readingHint) = ${card.meaningId}")
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "Yuk jaga streak hafalanmu hari ini! Kartu sorotan: ${card.front} ($readingHint) — ${card.meaningId}."
-                )
-            )
+            .setContentTitle("Waktunya belajar di KitsuneGo!")
+            .setContentText(contentText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(contentIntent)

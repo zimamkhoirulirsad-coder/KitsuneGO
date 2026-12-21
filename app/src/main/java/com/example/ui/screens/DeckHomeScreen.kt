@@ -34,14 +34,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -78,8 +80,12 @@ import com.example.data.anki.DeckAccent
 import com.example.data.anki.DeckCategory
 import com.example.data.anki.DeckDueCounts
 import com.example.data.anki.FlashcardDeck
+import com.example.data.anki.StudyTrack
+import com.example.data.local.JapaneseLevel
+import com.example.data.local.LearningGoal
 import com.example.data.local.UserOnboardingProfile
 import com.example.ui.components.LocalBottomBarClearance
+import com.example.ui.components.StudyTrackPickerSheet
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.lightweightLiquidGlass
 import com.example.ui.components.liquidGlassRim
@@ -99,9 +105,12 @@ import com.example.ui.theme.computeResponsiveMetrics
 import com.example.ui.viewmodel.AnkiDashboardData
 import java.util.Calendar
 
-private enum class LobbyFilterScope {
-    FOCUS,
-    ALL
+private fun defaultTrackForOnboarding(profile: UserOnboardingProfile): StudyTrack = when {
+    profile.goal == LearningGoal.WORK_IRODORI -> StudyTrack.IRODORI_A1
+    profile.level == JapaneseLevel.ABSOLUTE_BEGINNER -> StudyTrack.KANA_BASICS
+    profile.level == JapaneseLevel.JLPT_N5 -> StudyTrack.JLPT_N5
+    profile.level == JapaneseLevel.INTERMEDIATE_N4 -> StudyTrack.JLPT_N4
+    else -> StudyTrack.IRODORI_A1
 }
 
 private fun japaneseTimeGreeting(): String {
@@ -137,7 +146,7 @@ fun DeckHomeScreen(
     data: AnkiDashboardData,
     isDarkTheme: Boolean,
     onToggleTheme: () -> Unit,
-    onStartDailyReview: () -> Unit,
+    onStartDailyReview: (StudyTrack) -> Unit,
     onStartDeckStudy: (deckId: String, cramMode: Boolean) -> Unit,
     onCreateDeck: (title: String, subtitle: String, category: DeckCategory, accent: DeckAccent) -> Unit,
     onDeleteDeck: (deckId: String) -> Unit,
@@ -156,8 +165,13 @@ fun DeckHomeScreen(
         noteId: String
     ) -> Unit,
     scrollToTopTrigger: Int,
+    selectedTrackId: String? = null,
+    onSelectStudyTrack: (StudyTrack) -> Unit = {},
     onboardingProfile: UserOnboardingProfile = UserOnboardingProfile(),
     onEditLearningProfile: () -> Unit = {},
+    dismissedAnnouncementIds: Set<String> = emptySet(),
+    onDismissAnnouncement: (String) -> Unit = {},
+    onOpenLeaderboardQuests: (initialTab: Int) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
@@ -168,53 +182,53 @@ fun DeckHomeScreen(
         if (scrollToTopTrigger > 0) listState.animateScrollToItem(0)
     }
 
-    var filterScope by remember(onboardingProfile.completed) {
-        mutableStateOf(
-            if (onboardingProfile.completed && onboardingProfile.focusCategories.isNotEmpty()) {
-                LobbyFilterScope.FOCUS
-            } else {
-                LobbyFilterScope.ALL
-            }
-        )
+    val activeTrack = remember(selectedTrackId, onboardingProfile.goal, onboardingProfile.level) {
+        StudyTrack.fromId(selectedTrackId) ?: defaultTrackForOnboarding(onboardingProfile)
     }
-    var selectedCategory by remember { mutableStateOf<DeckCategory?>(null) }
+    var selectedCategory by remember(activeTrack) { mutableStateOf<DeckCategory?>(null) }
+    var showTrackPicker by remember { mutableStateOf(false) }
     var showCreateDeckDialog by remember { mutableStateOf(false) }
     var addCardTargetDeck by remember { mutableStateOf<FlashcardDeck?>(null) }
 
-    val focusDeckCount = remember(data.decks, onboardingProfile.focusCategories, onboardingProfile.recommendedDeckId) {
-        data.decks.count { deck ->
-            deck.isCustom ||
-                deck.id == onboardingProfile.recommendedDeckId ||
-                deck.category in onboardingProfile.focusCategories
+    val trackDecks = remember(data.decks, activeTrack) {
+        data.decks.filter { activeTrack.matches(it) }
+    }
+
+    val trackCategoryCounts = remember(trackDecks) {
+        DeckCategory.entries.associateWith { cat ->
+            if (cat == DeckCategory.CUSTOM) {
+                trackDecks.count { it.isCustom }
+            } else {
+                trackDecks.count { it.category == cat }
+            }
         }
     }
 
-    val filteredDecks = remember(
-        data.decks,
-        filterScope,
-        selectedCategory,
-        onboardingProfile.focusCategories,
-        onboardingProfile.recommendedDeckId
-    ) {
-        val base = when {
-            selectedCategory == DeckCategory.CUSTOM -> data.decks.filter { it.isCustom }
-            selectedCategory != null -> data.decks.filter { it.category == selectedCategory }
-            filterScope == LobbyFilterScope.FOCUS && onboardingProfile.focusCategories.isNotEmpty() ->
-                data.decks.filter { deck ->
-                    deck.isCustom ||
-                        deck.id == onboardingProfile.recommendedDeckId ||
-                        deck.category in onboardingProfile.focusCategories
-                }
-            else -> data.decks
+    val filteredDecks = remember(trackDecks, selectedCategory) {
+        when (selectedCategory) {
+            null -> trackDecks
+            DeckCategory.CUSTOM -> trackDecks.filter { it.isCustom }
+            else -> trackDecks.filter { it.category == selectedCategory }
         }
-        // Always prioritize user's recommended deck -> custom decks -> focus categories
-        base.sortedWith(
-            compareBy<FlashcardDeck>(
-                { it.id != onboardingProfile.recommendedDeckId },
-                { !it.isCustom },
-                { it.category !in onboardingProfile.focusCategories }
-            )
-        )
+    }
+
+    val trackDueSummary = remember(trackDecks, data.deckCounts) {
+        var n = 0
+        var l = 0
+        var r = 0
+        var m = 0
+        var cappedNew = 0
+        trackDecks.forEach { deck ->
+            val c = data.deckCounts[deck.id]
+            if (c != null) {
+                n += c.newCount
+                l += c.learningCount
+                r += c.reviewCount
+                m += c.masteredCount
+                cappedNew += c.newCount.coerceAtMost(10)
+            }
+        }
+        intArrayOf(n, l, r, m, l + r + cappedNew)
     }
 
     val learnerName = remember(data.profile.displayName, onboardingProfile.nickname) {
@@ -224,10 +238,11 @@ fun DeckHomeScreen(
     }
     val greetingJp = remember { japaneseTimeGreeting() }
 
-    val totalNew = data.totalNewDue
-    val totalLearning = data.totalLearningDue
-    val totalReview = data.totalReviewDue
-    val totalMastered = data.totalMasteredCards
+    val totalNew = trackDueSummary[0]
+    val totalLearning = trackDueSummary[1]
+    val totalReview = trackDueSummary[2]
+    val totalMastered = trackDueSummary[3]
+    val trackDueToday = trackDueSummary[4]
     val goalProgress = (data.todayReviewedCount.toFloat() / data.dailyCardGoal.coerceAtLeast(1).toFloat())
         .coerceIn(0f, 1f)
 
@@ -254,25 +269,47 @@ fun DeckHomeScreen(
                 .widthIn(max = metrics.contentMaxWidth)
                 .fillMaxSize()
         ) {
-            // 1. Clean Top Header Bar
+            // 1. Clean Top Header Bar with Top-Left Curriculum Menu Button
             item(key = "home_top_header", contentType = "header") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Top-left menu button to pick structured study curriculum (Irodori A1/A2, JLPT N5/N4/N3, Kana, etc.)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .lightweightLiquidGlass(
+                                shape = RoundedCornerShape(14.dp),
+                                fallbackColor = MaterialTheme.colorScheme.surface
+                            )
+                            .clickable { showTrackPicker = true }
+                            .testTag("open_study_track_menu"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = "Menu pilih materi belajar",
+                            tint = ToriiOrange,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.width(10.dp))
+
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(
                             text = "$greetingJp, $learnerName",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${onboardingProfile.goal.badge} • ${onboardingProfile.level.shortLabel} • ${data.profile.xp} XP",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "${activeTrack.shortTitle} • ${data.profile.xp} XP",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = activeTrack.accent.primaryColor(),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -310,26 +347,6 @@ fun DeckHomeScreen(
                             }
                         }
 
-                        // Dark/Light Theme Toggle (48.dp touch target)
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .lightweightLiquidGlass(
-                                    shape = CircleShape,
-                                    fallbackColor = MaterialTheme.colorScheme.surface
-                                )
-                                .clickable(onClick = onToggleTheme)
-                                .testTag("home_theme_toggle"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Filled.LightMode else Icons.Filled.DarkMode,
-                                contentDescription = if (isDarkTheme) "Mode Terang" else "Mode Gelap",
-                                tint = if (isDarkTheme) KobanGold else FujiIndigo,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
                         // Create Deck button (48.dp height touch target)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -359,6 +376,79 @@ fun DeckHomeScreen(
                                         color = Color.White
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1b. Live Admin Broadcast Announcements
+            val visibleAnnouncements = data.announcements.filter { ann ->
+                val annId = ann.announcementId.ifBlank { ann.id }
+                ann.active && annId !in dismissedAnnouncementIds
+            }
+            if (visibleAnnouncements.isNotEmpty()) {
+                items(
+                    items = visibleAnnouncements.take(2),
+                    key = { "ann_${it.announcementId.ifBlank { it.id }}" },
+                    contentType = { "announcement" }
+                ) { ann ->
+                    val annId = ann.announcementId.ifBlank { ann.id }
+                    val annColor = ann.accentEnum().primaryColor()
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = annColor.copy(alpha = if (isDarkTheme) 0.16f else 0.11f),
+                        border = BorderStroke(1.3.dp, annColor.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_announcement_banner_$annId")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = annColor
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Campaign,
+                                    contentDescription = "Pengumuman",
+                                    tint = Color.White,
+                                    modifier = Modifier
+                                        .padding(8.dp)
+                                        .size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = ann.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = ann.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onDismissAnnouncement(annId) },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Tutup pengumuman",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -461,8 +551,12 @@ fun DeckHomeScreen(
                         }
 
                         Tactile3DButton(
-                            text = "Mulai Ulasan Harian (${data.totalDueToday} kartu)",
-                            onClick = onStartDailyReview,
+                            text = if (activeTrack == StudyTrack.ALL) {
+                                "Mulai Ulasan Harian ($trackDueToday kartu)"
+                            } else {
+                                "Ulasan Acak • ${activeTrack.shortTitle} ($trackDueToday)"
+                            },
+                            onClick = { onStartDailyReview(activeTrack) },
                             leadingIcon = Icons.Filled.PlayArrow,
                             containerColor = ToriiOrange,
                             shadowColor = ToriiOrangeDark,
@@ -473,169 +567,109 @@ fun DeckHomeScreen(
                 }
             }
 
-            // 2b. Personalized Recommendation Strip (from user's cloud onboarding profile)
-            val recommendedDeck = data.decks.firstOrNull { it.id == onboardingProfile.recommendedDeckId }
-            if (onboardingProfile.completed && recommendedDeck != null) {
-                item(key = "personalized_recommendation", contentType = "recommendation") {
-                    val recAccent = recommendedDeck.accent.primaryColor()
-                    val recCounts = data.deckCounts[recommendedDeck.id] ?: DeckDueCounts(0, 0, 0, 0, 0)
-                    val recProgress = if (recCounts.totalCards > 0) {
-                        recCounts.studiedCount.toFloat() / recCounts.totalCards.toFloat()
-                    } else 0f
-
+            // 3. Structured Active Curriculum Selector + Track-Scoped Sub-Category Chips
+            item(key = "active_track_selector", contentType = "track_selector") {
+                val trackAccent = activeTrack.accent.primaryColor()
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = recAccent.copy(alpha = if (isDarkTheme) 0.14f else 0.09f),
-                        border = BorderStroke(1.2.dp, recAccent.copy(alpha = 0.38f)),
+                        shape = RoundedCornerShape(18.dp),
+                        color = trackAccent.copy(alpha = if (isDarkTheme) 0.14f else 0.09f),
+                        border = BorderStroke(1.3.dp, trackAccent.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("home_recommended_deck_card")
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { showTrackPicker = true }
+                            .testTag("active_study_track_banner")
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = trackAccent.copy(alpha = 0.18f),
+                                modifier = Modifier.size(38.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = recAccent.copy(alpha = 0.18f)
-                                    ) {
-                                        Text(
-                                            text = "PILIHAN UNTUKMU • ${onboardingProfile.goal.badge}",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = recAccent,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = recommendedDeck.title,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${recCounts.dueTotal} kartu siap • ${recCounts.masteredCount}/${recCounts.totalCards} matang",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                Column(
-                                    horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Icon(
+                                    imageVector = Icons.Filled.MenuBook,
+                                    contentDescription = null,
+                                    tint = trackAccent,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "MATERI DIPILIH • ${trackDecks.size} DECK",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = trackAccent
+                                )
+                                Text(
+                                    text = activeTrack.title,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = trackAccent
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = recAccent,
-                                        modifier = Modifier
-                                            .height(42.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { onStartDeckStudy(recommendedDeck.id, false) }
-                                            .testTag("home_recommended_start_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.PlayArrow,
-                                                contentDescription = "Mulai deck rekomendasi",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(3.dp))
-                                            Text(
-                                                text = "Mulai",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = Color.White
-                                            )
-                                        }
-                                    }
                                     Text(
-                                        text = "Ubah fokus",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = recAccent,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .clickable(onClick = onEditLearningProfile)
-                                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                                            .testTag("home_edit_learning_profile")
+                                        text = "Ganti",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = Color.White
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.ExpandMore,
+                                        contentDescription = "Ganti materi belajar",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
-
-                            LinearProgressIndicator(
-                                progress = { recProgress.coerceIn(0f, 1f) },
-                                color = recAccent,
-                                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                            )
                         }
                     }
-                }
-            }
 
-            // 3. Category Filter Row (Personalized Fokusmu chip first!)
-            item(key = "category_filters", contentType = "filters") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (onboardingProfile.completed && onboardingProfile.focusCategories.isNotEmpty()) {
-                        FilterChip(
-                            selected = selectedCategory == null && filterScope == LobbyFilterScope.FOCUS,
-                            onClick = {
-                                selectedCategory = null
-                                filterScope = LobbyFilterScope.FOCUS
-                            },
-                            label = { Text("Fokusmu ($focusDeckCount)") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ToriiOrange.copy(alpha = 0.16f),
-                                selectedLabelColor = ToriiOrange
+                    // Show sub-category filter chips only when this track contains more than 1 category
+                    val availableCats = DeckCategory.entries.filter { (trackCategoryCounts[it] ?: 0) > 0 }
+                    if (availableCats.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = selectedCategory == null,
+                                onClick = { selectedCategory = null },
+                                label = { Text("Semua (${trackDecks.size})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = trackAccent.copy(alpha = 0.16f),
+                                    selectedLabelColor = trackAccent
+                                )
                             )
-                        )
-                    }
-                    FilterChip(
-                        selected = selectedCategory == null && filterScope == LobbyFilterScope.ALL,
-                        onClick = {
-                            selectedCategory = null
-                            filterScope = LobbyFilterScope.ALL
-                        },
-                        label = { Text("Semua (${data.decks.size})") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ToriiOrange.copy(alpha = 0.16f),
-                            selectedLabelColor = ToriiOrange
-                        )
-                    )
-                    DeckCategory.entries.forEach { cat ->
-                        val count = data.categoryDeckCounts[cat] ?: 0
-                        FilterChip(
-                            selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
-                            label = { Text("${cat.labelId} ($count)") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ToriiOrange.copy(alpha = 0.16f),
-                                selectedLabelColor = ToriiOrange
-                            )
-                        )
+                            availableCats.forEach { cat ->
+                                val count = trackCategoryCounts[cat] ?: 0
+                                FilterChip(
+                                    selected = selectedCategory == cat,
+                                    onClick = { selectedCategory = cat },
+                                    label = { Text("${cat.labelId} ($count)") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = trackAccent.copy(alpha = 0.16f),
+                                        selectedLabelColor = trackAccent
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -663,12 +697,16 @@ fun DeckHomeScreen(
                                 modifier = Modifier.size(40.dp)
                             )
                             Text(
-                                text = "Belum ada deck di kategori ini",
+                                text = if (data.decks.isEmpty()) "Belum ada materi di aplikasi" else "Belum ada deck di kategori ini",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Buat deck kustom sendiri untuk hafalan Kanji, Kotoba, atau catatan pribadimu.",
+                                text = if (data.decks.isEmpty()) {
+                                    "Semua materi bawaan sudah dikosongkan. Kamu bisa membuat deck baru atau menambahkan materi lewat Dashboard Admin."
+                                } else {
+                                    "Buat deck kustom sendiri untuk hafalan Kanji, Kotoba, atau catatan pribadimu."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -736,6 +774,19 @@ fun DeckHomeScreen(
                 }
             }
         }
+    }
+
+    if (showTrackPicker) {
+        StudyTrackPickerSheet(
+            selectedTrack = activeTrack,
+            decks = data.decks,
+            deckCounts = data.deckCounts,
+            onSelectTrack = { track ->
+                onSelectStudyTrack(track)
+                selectedCategory = null
+            },
+            onDismiss = { showTrackPicker = false }
+        )
     }
 
     if (showCreateDeckDialog) {
@@ -873,6 +924,19 @@ private fun AnkiDeckCard(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
+                            if (deck.isGlobal) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MatchaGreen.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = deck.levelBadge.ifBlank { "Resmi" },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MatchaGreen,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             Text(
                                 text = "${counts.totalCards} kartu",
                                 style = MaterialTheme.typography.labelSmall,
@@ -913,14 +977,6 @@ private fun AnkiDeckCard(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Ulas Bebas (Acak)") },
-                                leadingIcon = { Icon(Icons.Filled.Shuffle, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCramClick()
-                                }
-                            )
                             DropdownMenuItem(
                                 text = { Text("Tambah Kartu ke Deck") },
                                 leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null) },

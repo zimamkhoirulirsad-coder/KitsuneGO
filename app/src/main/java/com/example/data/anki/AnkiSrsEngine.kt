@@ -3,14 +3,22 @@ package com.example.data.anki
 import kotlin.math.roundToLong
 
 /**
- * Pure Anki-style SM-2 Spaced Repetition scheduler.
- * Supports 4 recall grades (AGAIN / HARD / GOOD / EASY), exact minute/day intervals,
- * live button interval previews, and due-queue prioritization.
+ * Authentic Anki-style SM-2 Spaced Repetition scheduler.
+ * Implements real Anki default learning steps (1m -> 10m -> 1d graduation),
+ * relearning steps on lapses, 4 recall grades (AGAIN / HARD / GOOD / EASY),
+ * live interval previews, and due-queue prioritization.
  */
 object AnkiSrsEngine {
 
     private const val ONE_MINUTE_MS = 60_000L
     private const val ONE_DAY_MIN = 24L * 60L
+
+    // Real Anki default learning steps: 1 min -> 10 min -> graduate to 1 day
+    private const val STEP_AGAIN_MIN = 1L
+    private const val STEP_HARD_NEW_MIN = 6L
+    private const val STEP_GOOD_LEARN_MIN = 10L
+    private const val GRADUATING_INTERVAL_MIN = ONE_DAY_MIN // 1 day
+    private const val EASY_NEW_INTERVAL_MIN = 4L * ONE_DAY_MIN // 4 days
 
     fun scheduleNext(
         current: CardSrsProgress?,
@@ -21,6 +29,8 @@ object AnkiSrsEngine {
         val base = current ?: CardSrsProgress(cardId = cardId)
         val prevEase = base.easeFactor.coerceIn(1.3f, 3.0f)
         val prevInterval = base.intervalMinutes.coerceAtLeast(0L)
+        val isNew = current == null || base.state == CardSrsState.NEW
+        val isLearning = base.state == CardSrsState.LEARNING
 
         var newEase = prevEase
         var newIntervalMin: Long
@@ -28,54 +38,108 @@ object AnkiSrsEngine {
         var newLapses = base.lapses
         var newState: CardSrsState
 
-        when (grade) {
-            AnkiGrade.AGAIN -> {
-                newEase = (prevEase - 0.20f).coerceAtLeast(1.3f)
-                newIntervalMin = 1L
-                newReps = 0
-                if (base.state != CardSrsState.NEW) {
+        when {
+            // 1. NEW card — enters real Anki learning steps (1m / 6m / 10m / 4d)
+            isNew -> when (grade) {
+                AnkiGrade.AGAIN -> {
+                    newIntervalMin = STEP_AGAIN_MIN
+                    newReps = 0
+                    newState = CardSrsState.LEARNING
+                }
+                AnkiGrade.HARD -> {
+                    newIntervalMin = STEP_HARD_NEW_MIN
+                    newReps = 0
+                    newState = CardSrsState.LEARNING
+                }
+                AnkiGrade.GOOD -> {
+                    newIntervalMin = STEP_GOOD_LEARN_MIN
+                    newReps = 1
+                    newState = CardSrsState.LEARNING
+                }
+                AnkiGrade.EASY -> {
+                    newEase = (prevEase + 0.15f).coerceAtMost(3.0f)
+                    newIntervalMin = EASY_NEW_INTERVAL_MIN
+                    newReps = 2
+                    newState = CardSrsState.REVIEW
+                }
+            }
+
+            // 2. LEARNING / RELEARNING card — stays in session until graduated
+            isLearning -> when (grade) {
+                AnkiGrade.AGAIN -> {
+                    newIntervalMin = STEP_AGAIN_MIN
+                    newReps = 0
+                    newState = CardSrsState.LEARNING
+                }
+                AnkiGrade.HARD -> {
+                    newIntervalMin = if (base.repetitions == 0) STEP_HARD_NEW_MIN else STEP_GOOD_LEARN_MIN
+                    newState = CardSrsState.LEARNING
+                }
+                AnkiGrade.GOOD -> {
+                    if (base.repetitions == 0) {
+                        // Advance from step 0 (1m/6m) to step 1 (10m)
+                        newIntervalMin = STEP_GOOD_LEARN_MIN
+                        newReps = 1
+                        newState = CardSrsState.LEARNING
+                    } else {
+                        // Graduate from learning to REVIEW (1 day)
+                        newIntervalMin = GRADUATING_INTERVAL_MIN
+                        newReps = 2
+                        newState = CardSrsState.REVIEW
+                    }
+                }
+                AnkiGrade.EASY -> {
+                    newEase = (prevEase + 0.15f).coerceAtMost(3.0f)
+                    newIntervalMin = EASY_NEW_INTERVAL_MIN
+                    newReps = 2
+                    newState = CardSrsState.REVIEW
+                }
+            }
+
+            // 3. REVIEW / MASTERED card — classic SM-2 ease scaling
+            else -> when (grade) {
+                AnkiGrade.AGAIN -> {
+                    newEase = (prevEase - 0.20f).coerceAtLeast(1.3f)
+                    newIntervalMin = STEP_AGAIN_MIN
+                    newReps = 0
                     newLapses += 1
+                    newState = CardSrsState.LEARNING
                 }
-                newState = CardSrsState.LEARNING
-            }
-
-            AnkiGrade.HARD -> {
-                newEase = (prevEase - 0.15f).coerceAtLeast(1.3f)
-                newIntervalMin = when {
-                    base.state == CardSrsState.NEW || base.repetitions == 0 -> 10L
-                    prevInterval < ONE_DAY_MIN -> (ONE_DAY_MIN / 2L) // 12 jam
-                    else -> (prevInterval * 1.2f).roundToLong().coerceAtLeast(ONE_DAY_MIN)
+                AnkiGrade.HARD -> {
+                    newEase = (prevEase - 0.15f).coerceAtLeast(1.3f)
+                    newIntervalMin = (prevInterval.coerceAtLeast(ONE_DAY_MIN) * 1.2f)
+                        .roundToLong()
+                        .coerceAtLeast(ONE_DAY_MIN)
+                    newReps = base.repetitions + 1
+                    newState = if (newIntervalMin >= 21L * ONE_DAY_MIN) {
+                        CardSrsState.MASTERED
+                    } else {
+                        CardSrsState.REVIEW
+                    }
                 }
-                newReps = (base.repetitions + 1).coerceAtLeast(1)
-                newState = if (newIntervalMin >= ONE_DAY_MIN) CardSrsState.REVIEW else CardSrsState.LEARNING
-            }
-
-            AnkiGrade.GOOD -> {
-                newIntervalMin = when {
-                    base.state == CardSrsState.NEW || base.repetitions == 0 -> ONE_DAY_MIN // 1 hari
-                    base.repetitions == 1 -> 3L * ONE_DAY_MIN // 3 hari
-                    else -> (prevInterval.coerceAtLeast(ONE_DAY_MIN) * prevEase).roundToLong()
+                AnkiGrade.GOOD -> {
+                    newIntervalMin = when {
+                        prevInterval <= ONE_DAY_MIN -> (ONE_DAY_MIN * prevEase).roundToLong().coerceAtLeast(2L * ONE_DAY_MIN)
+                        else -> (prevInterval * prevEase).roundToLong().coerceAtLeast(prevInterval + ONE_DAY_MIN)
+                    }
+                    newReps = base.repetitions + 1
+                    newState = if (newIntervalMin >= 21L * ONE_DAY_MIN) {
+                        CardSrsState.MASTERED
+                    } else {
+                        CardSrsState.REVIEW
+                    }
                 }
-                newReps = base.repetitions + 1
-                newState = if (newIntervalMin >= 21L * ONE_DAY_MIN) {
-                    CardSrsState.MASTERED
-                } else {
-                    CardSrsState.REVIEW
-                }
-            }
-
-            AnkiGrade.EASY -> {
-                newEase = (prevEase + 0.15f).coerceAtMost(3.0f)
-                newIntervalMin = when {
-                    base.state == CardSrsState.NEW || base.repetitions == 0 -> 4L * ONE_DAY_MIN // 4 hari
-                    base.repetitions == 1 -> 7L * ONE_DAY_MIN // 7 hari
-                    else -> (prevInterval.coerceAtLeast(ONE_DAY_MIN) * newEase * 1.3f).roundToLong()
-                }
-                newReps = base.repetitions + 1
-                newState = if (newIntervalMin >= 14L * ONE_DAY_MIN) {
-                    CardSrsState.MASTERED
-                } else {
-                    CardSrsState.REVIEW
+                AnkiGrade.EASY -> {
+                    newEase = (prevEase + 0.15f).coerceAtMost(3.0f)
+                    newIntervalMin = (prevInterval.coerceAtLeast(ONE_DAY_MIN) * newEase * 1.3f)
+                        .roundToLong()
+                        .coerceAtLeast(4L * ONE_DAY_MIN)
+                    newReps = base.repetitions + 1
+                    newState = if (newIntervalMin >= 14L * ONE_DAY_MIN) {
+                        CardSrsState.MASTERED
+                    } else {
+                        CardSrsState.REVIEW
+                    }
                 }
             }
         }
@@ -120,7 +184,8 @@ object AnkiSrsEngine {
     fun computeDeckCounts(
         cards: List<FlashcardItem>,
         progressMap: Map<String, CardSrsProgress>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        buriedCardIds: Set<String> = emptySet()
     ): DeckDueCounts {
         var newCount = 0
         var learningCount = 0
@@ -128,6 +193,7 @@ object AnkiSrsEngine {
         var masteredCount = 0
 
         for (card in cards) {
+            if (card.id in buriedCardIds) continue
             val p = progressMap[card.id]
             when {
                 p == null || p.state == CardSrsState.NEW -> newCount++
@@ -151,27 +217,34 @@ object AnkiSrsEngine {
     }
 
     /**
-     * Builds an Anki study queue prioritized as:
-     * 1. Overdue LEARNING cards first
-     * 2. Overdue REVIEW/MASTERED cards next
+     * Builds an Anki study queue prioritized from:
+     * 1. Overdue LEARNING cards
+     * 2. Overdue REVIEW/MASTERED cards
      * 3. NEW cards (up to [maxNewPerSession])
-     * If [cramMode] is true (or nothing is due), includes cards from the deck for free practice.
+     * Skips any [buriedCardIds] buried for today.
+     * By default ([shuffleOrder] = true), card selection and placement inside the flashcard
+     * session are randomized so learners practice genuine active recall instead of list order.
+     * If [cramMode] is true, includes shuffled cards from the deck for free practice.
      */
     fun buildStudyQueue(
         cards: List<FlashcardItem>,
         progressMap: Map<String, CardSrsProgress>,
         nowMillis: Long = System.currentTimeMillis(),
         maxNewPerSession: Int = 20,
-        cramMode: Boolean = false
+        cramMode: Boolean = false,
+        buriedCardIds: Set<String> = emptySet(),
+        shuffleOrder: Boolean = true,
+        random: kotlin.random.Random = kotlin.random.Random.Default
     ): List<FlashcardItem> {
-        if (cards.isEmpty()) return emptyList()
-        if (cramMode) return cards.shuffled().take(30)
+        val eligible = if (buriedCardIds.isEmpty()) cards else cards.filter { it.id !in buriedCardIds }
+        if (eligible.isEmpty()) return emptyList()
+        if (cramMode) return eligible.shuffled(random).take(30)
 
         val learning = mutableListOf<FlashcardItem>()
         val dueReviews = mutableListOf<FlashcardItem>()
         val freshNew = mutableListOf<FlashcardItem>()
 
-        for (card in cards) {
+        for (card in eligible) {
             val p = progressMap[card.id]
             when {
                 p == null || p.state == CardSrsState.NEW -> freshNew.add(card)
@@ -180,10 +253,36 @@ object AnkiSrsEngine {
             }
         }
 
-        val ordered = learning.sortedBy { progressMap[it.id]?.nextReviewAtMillis ?: 0L } +
-            dueReviews.sortedBy { progressMap[it.id]?.nextReviewAtMillis ?: 0L } +
-            freshNew.take(maxNewPerSession)
+        if (!shuffleOrder) {
+            return learning.sortedBy { progressMap[it.id]?.nextReviewAtMillis ?: 0L } +
+                dueReviews.sortedBy { progressMap[it.id]?.nextReviewAtMillis ?: 0L } +
+                freshNew.take(maxNewPerSession)
+        }
 
-        return ordered
+        val pickedNew = freshNew.shuffled(random).take(maxNewPerSession)
+        val combined = learning + dueReviews + pickedNew
+        return combined.shuffled(random)
+    }
+
+    /**
+     * Mastery-loop rule: a card is only removed from the active study session when graded
+     * [AnkiGrade.EASY] ("Mudah"). All other grades ([AnkiGrade.AGAIN], [AnkiGrade.HARD],
+     * [AnkiGrade.GOOD]) return a valid insertion index so the card always reappears until
+     * every card in the session has been marked Mudah.
+     */
+    fun requeueIndexUntilEasy(
+        grade: AnkiGrade,
+        remainingSize: Int,
+        random: kotlin.random.Random = kotlin.random.Random.Default
+    ): Int? {
+        if (grade == AnkiGrade.EASY) return null
+        if (remainingSize <= 0) return 0
+        val spacing = when (grade) {
+            AnkiGrade.AGAIN -> random.nextInt(1, 3) // 1..2 cards away
+            AnkiGrade.HARD -> random.nextInt(3, 5)  // 3..4 cards away
+            AnkiGrade.GOOD -> random.nextInt(5, 8)  // 5..7 cards away
+            AnkiGrade.EASY -> return null
+        }
+        return spacing.coerceIn(1, remainingSize)
     }
 }

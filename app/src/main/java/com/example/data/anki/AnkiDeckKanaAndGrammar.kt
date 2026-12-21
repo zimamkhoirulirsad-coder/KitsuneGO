@@ -29,7 +29,7 @@ internal object AnkiDeckKanaAndGrammar {
         tag = if (deckId == "deck_hiragana") "Hiragana" else "Katakana"
     )
 
-    val hiraganaCards: List<FlashcardItem> = listOf(
+    val hiraganaCards: List<FlashcardItem> by lazy { listOf(
         kana("h_a", "deck_hiragana", "あ", "a", 3, "あさ (pagi)", "asa — pagi", "Garis horizontal, lengkungan turun, lalu simpul bulat."),
         kana("h_i", "deck_hiragana", "い", "i", 2, "いぬ (anjing)", "inu — anjing", "Dua garis melengkung berdampingan, kiri lebih panjang."),
         kana("h_u", "deck_hiragana", "う", "u", 2, "うみ (laut)", "umi — laut", "Titik miring di atas lalu lengkungan besar seperti telinga."),
@@ -76,9 +76,9 @@ internal object AnkiDeckKanaAndGrammar {
         kana("h_wa", "deck_hiragana", "わ", "wa", 2, "わたし (saya)", "watashi — saya", "Garis vertikal dipotong zig-zag lalu melingkar lebar ke bawah."),
         kana("h_wo", "deck_hiragana", "を", "o (wo)", 3, "ほんをよむ (membaca buku)", "partikel objek 「を」", "Khusus dipakai sebagai partikel penanda objek kalimat."),
         kana("h_n", "deck_hiragana", "ん", "n", 1, "にほん (Jepang)", "nihon — Jepang", "Mirip huruf 'h' kursif, satu-satunya konsonan berdiri sendiri.")
-    )
+    ) }
 
-    val katakanaCards: List<FlashcardItem> = listOf(
+    val katakanaCards: List<FlashcardItem> by lazy { listOf(
         kana("k_a", "deck_katakana", "ア", "a", 2, "アイス (es krim)", "aisu — es krim", "Garis datar berujung miring lalu lengkungan turun."),
         kana("k_i", "deck_katakana", "イ", "i", 2, "インドネシア (Indonesia)", "Indoneshia", "Garis miring turun ke kiri dan garis tegak di tengah."),
         kana("k_u", "deck_katakana", "ウ", "u", 3, "ウール (wol)", "uuru — wol", "Titik atas, batang kiri kecil, dan atap melengkung turun."),
@@ -125,7 +125,7 @@ internal object AnkiDeckKanaAndGrammar {
         kana("k_wa", "deck_katakana", "ワ", "wa", 2, "ワイン (anggur/wine)", "wain — wine", "Garis tegak kiri pendek disambung bentuk フ."),
         kana("k_wo", "deck_katakana", "ヲ", "o (wo)", 3, "ヲタ (wota)", "jarang dipakai di luar teks khusus", "Dua garis datar di atas lengkungan meluncur ke kiri bawah."),
         kana("k_n", "deck_katakana", "ン", "n", 2, "パン (roti)", "pan — roti", "Satu titik atas + sapuan NAIK dari bawah ke kanan atas (beda dengan ソ).")
-    )
+    ) }
 
     private fun bunpou(
         id: String,
@@ -153,7 +153,7 @@ internal object AnkiDeckKanaAndGrammar {
         tag = tag
     )
 
-    val bunpouCards: List<FlashcardItem> = listOf(
+    val bunpouCards: List<FlashcardItem> by lazy { listOf(
         bunpou("bp_01", "A は B です", "A は B です", "A wa B desu", "A adalah B", "私はインドネシア人です。", "わたしはインドネシアじんです。", "Saya adalah orang Indonesia.", "Partikel は dibaca 'wa' sebagai penanda topik kalimat.", "N5 Dasar"),
         bunpou("bp_02", "A は B じゃありません", "A は B じゃありません", "A wa B ja arimasen", "A bukan B", "これは私の傘じゃありません。", "これはわたしのかさじゃありません。", "Ini bukan payung saya.", "Bentuk negatif sopan untuk kata benda dan kata sifat-na.", "N5 Dasar"),
         bunpou("bp_03", "〜か (Kalimat Tanya)", "〜か", "... ka", "Apakah ...?", "お名前は何ですか？", "おなまえはなんですか？", "Siapa nama Anda?", "Tambahkan か di akhir kalimat sopan untuk membentuk pertanyaan.", "N5 Dasar"),
@@ -194,5 +194,5 @@ internal object AnkiDeckKanaAndGrammar {
         bunpou("bp_38", "〜ていただけますか", "〜ていただけますか", "... te itadakemasu ka", "Bisakah Anda berkenan ...? (Sangat sopan)", "もう一度説明していただけますか？", "もういちどせつめいしていただけますか？", "Bisakah Anda berkenan menjelaskan sekali lagi?", "Permohonan sangat sopan untuk atasan, guru, atau staf.", "N4 Lanjut"),
         bunpou("bp_39", "〜ば / 〜たら (Pengandaian)", "〜たら", "... tara", "Kalau / Jika ...", "時間があったら、一緒に食事しましょう。", "じかんがあったら、いっしょにしょくじしましょう。", "Kalau ada waktu, mari makan bersama.", "Bentuk-ta + ら paling serbaguna untuk kalimat syarat 'kalau'.", "N4 Lanjut"),
         bunpou("bp_40", "〜について", "〜について", "... ni tsuite", "Tentang / Mengenai ...", "日本の文化について調べています。", "にほんのぶんかについてしらべています。", "Saya sedang mencari tahu tentang budaya Jepang.", "Kata benda + について untuk menyatakan topik pembahasan.", "N4 Lanjut")
-    )
+    ) }
 }

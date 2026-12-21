@@ -14,15 +14,31 @@ import com.example.data.anki.DeckCategory
 import com.example.data.anki.DeckDueCounts
 import com.example.data.anki.FlashcardDeck
 import com.example.data.anki.FlashcardItem
+import com.example.data.ai.SenseiLearnerContext
+import com.example.data.anki.StudyTrack
 import com.example.data.firebase.CardMastery
+import com.example.data.firebase.CloudAnnouncement
 import com.example.data.firebase.CloudCustomCard
 import com.example.data.firebase.CloudCustomDeck
 import com.example.data.firebase.CloudDailyActivity
+import com.example.data.firebase.CloudGlobalCard
+import com.example.data.firebase.CloudGlobalDeck
+import com.example.data.firebase.KaiwaLog
 import com.example.data.firebase.KitsuneProgressStore
+import com.example.data.firebase.LeaderboardEntry
+import com.example.data.firebase.SenseiMemoryProfile
+import com.example.data.firebase.TryoutLog
 import com.example.data.firebase.UserProfile
+import com.example.data.firebase.WeeklyQuestClaim
 import com.example.data.local.LearningAssistPreferences
 import com.example.data.local.ReminderSettings
 import com.example.data.local.UserOnboardingProfile
+import com.example.ui.components.CelebrationEvent
+import com.example.ui.components.CelebrationType
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
@@ -43,6 +59,22 @@ sealed interface AnkiUiState {
     data object Loading : AnkiUiState
     data class Success(val data: AnkiDashboardData) : AnkiUiState
     data class Error(val message: String) : AnkiUiState
+}
+
+@Immutable
+data class WeeklyQuestStatus(
+    val id: String,
+    val title: String,
+    val description: String,
+    val progress: Int,
+    val target: Int,
+    val rewardXp: Int,
+    val rewardGems: Int,
+    val isClaimed: Boolean
+) {
+    val isCompleted: Boolean get() = progress >= target
+    val canClaim: Boolean get() = isCompleted && !isClaimed
+    val ratio: Float get() = (progress.toFloat() / target.coerceAtLeast(1)).coerceIn(0f, 1f)
 }
 
 @Immutable
@@ -71,23 +103,51 @@ data class AnkiDashboardData(
     val totalLifetimeReviews: Int,
     val retentionPercent: Int,
     val cloudMastery: Map<String, CardMastery>,
-    val cloudDailyDates: Set<String>
-)
+    val cloudDailyDates: Set<String>,
+    val announcements: List<CloudAnnouncement> = emptyList(),
+    val leaderboard: List<LeaderboardEntry> = emptyList(),
+    val tryoutLogs: List<TryoutLog> = emptyList(),
+    val kaiwaLogs: List<KaiwaLog> = emptyList(),
+    val senseiMemory: SenseiMemoryProfile? = null,
+    val weeklyQuests: List<WeeklyQuestStatus> = emptyList(),
+    val currentWeekKey: String = "",
+    val claimableQuestCount: Int = 0,
+    val myLeaderboardRank: Int? = null
+) {
+    fun toSenseiLearnerContext(activeTrack: StudyTrack = StudyTrack.ALL): SenseiLearnerContext =
+        SenseiLearnerContext.build(
+            learnerName = onboardingProfile.nickname.ifBlank { profile.displayName },
+            japaneseLevel = onboardingProfile.level,
+            learningGoal = onboardingProfile.goal,
+            activeTrack = activeTrack,
+            allCards = allCards,
+            srsProgress = srsProgress,
+            retentionPercent = retentionPercent,
+            totalMasteredCards = statsMasteredCount,
+            streakCount = profile.streakCount,
+            tryoutLogs = tryoutLogs,
+            kaiwaLogs = kaiwaLogs,
+            memory = senseiMemory
+        )
+}
 
 @Immutable
 data class UndoReviewEntry(
     val card: FlashcardItem,
     val previousProgress: CardSrsProgress?,
     val previousQueue: List<FlashcardItem>,
+    val previousEasyCardIds: Set<String> = emptySet(),
     val wasRemembered: Boolean,
     val wasAgain: Boolean,
-    val xpDelta: Int
+    val xpDelta: Int,
+    val wasBuried: Boolean = false
 )
 
 @Immutable
 data class ActiveStudySession(
     val deck: FlashcardDeck,
     val queue: List<FlashcardItem>,
+    val easyCardIds: Set<String> = emptySet(),
     val isRevealed: Boolean = false,
     val reverseMode: Boolean = false,
     val cramMode: Boolean = false,
@@ -98,6 +158,10 @@ data class ActiveStudySession(
     val undoHistory: List<UndoReviewEntry> = emptyList()
 ) {
     val currentCard: FlashcardItem? get() = queue.firstOrNull()
+    val easyCount: Int get() = easyCardIds.size
+    val remainingCount: Int get() = queue.size
+    val totalInSession: Int get() = (easyCardIds.size + queue.size).coerceAtLeast(1)
+    val masteryRatio: Float get() = (easyCount.toFloat() / totalInSession.toFloat()).coerceIn(0f, 1f)
     val isFinished: Boolean get() = queue.isEmpty()
     val canUndo: Boolean get() = undoHistory.isNotEmpty()
 }
@@ -117,9 +181,115 @@ class AnkiViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _dismissedAnnouncementIds = MutableStateFlow<Set<String>>(emptySet())
+    val dismissedAnnouncementIds: StateFlow<Set<String>> = _dismissedAnnouncementIds.asStateFlow()
+
+    private val _celebrationEvent = MutableStateFlow<CelebrationEvent?>(null)
+    val celebrationEvent: StateFlow<CelebrationEvent?> = _celebrationEvent.asStateFlow()
+
     val reminderSettings: StateFlow<ReminderSettings> = assistPrefs.reminderSettings
+    val cardFlags: StateFlow<Map<String, Int>> = ankiStorage.cardFlags
+    val selectedTrackId: StateFlow<String?> = ankiStorage.selectedTrackId
+
+    fun selectStudyTrack(track: StudyTrack) {
+        ankiStorage.setSelectedTrackId(track.id)
+    }
 
     private var bootstrapJob: Job? = null
+    private var initialLeaderboardSynced = false
+    private var celebratedStreakDateKey: String? = null
+    private var lastRangeStudySpec: PracticeRangeStudySpec? = null
+
+    private data class PracticeRangeStudySpec(
+        val title: String,
+        val subtitle: String,
+        val levelBadge: String,
+        val category: DeckCategory,
+        val accent: DeckAccent,
+        val cards: List<FlashcardItem>
+    )
+
+    fun dismissAnnouncement(announcementId: String) {
+        _dismissedAnnouncementIds.value = _dismissedAnnouncementIds.value + announcementId
+    }
+
+    fun triggerCelebration(event: CelebrationEvent) {
+        _celebrationEvent.value = event
+    }
+
+    fun consumeCelebration() {
+        _celebrationEvent.value = null
+    }
+
+    private fun yesterdayKey(): String {
+        val cal = Calendar.getInstance()
+        cal.add(Calendar.DAY_OF_YEAR, -1)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    private fun checkAndCelebrateStreak(
+        data: AnkiDashboardData,
+        todayKey: String,
+        nextTodayReviews: Int,
+        rewardSuffix: String = ""
+    ): Boolean {
+        val prevLastDate = data.profile.lastStudyDate
+        val hitDailyGoal = data.todayReviewedCount < data.dailyCardGoal &&
+            nextTodayReviews >= data.dailyCardGoal
+        val securedNewDayStreak = prevLastDate != todayKey && celebratedStreakDateKey != todayKey
+
+        if (!securedNewDayStreak && !hitDailyGoal) return false
+
+        val projectedStreak = when (prevLastDate) {
+            todayKey -> data.profile.streakCount.coerceAtLeast(1)
+            yesterdayKey() -> (data.profile.streakCount + 1).coerceAtMost(10000)
+            else -> 1
+        }
+        if (securedNewDayStreak) {
+            celebratedStreakDateKey = todayKey
+        }
+        val title = if (hitDailyGoal && !securedNewDayStreak) {
+            "Target Harian Tercapai!"
+        } else {
+            "Streak $projectedStreak Hari Terjaga!"
+        }
+        val subtitle = buildString {
+            if (hitDailyGoal) {
+                append("${data.dailyCardGoal} kartu tuntas hari ini")
+            } else {
+                append("Api streak harianmu menyala hari ini")
+            }
+            if (rewardSuffix.isNotBlank()) {
+                append(" • ")
+                append(rewardSuffix)
+            }
+        }
+        _celebrationEvent.value = CelebrationEvent(
+            type = CelebrationType.STREAK_MAINTAINED,
+            title = title,
+            subtitle = subtitle,
+            streakDays = projectedStreak
+        )
+        return true
+    }
+
+    private fun currentWeekKey(): String {
+        val cal = Calendar.getInstance()
+        val year = cal.get(Calendar.YEAR)
+        val week = cal.get(Calendar.WEEK_OF_YEAR)
+        return String.format(Locale.US, "%04d-W%02d", year, week)
+    }
+
+    private fun last7DateKeys(): Set<String> {
+        val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        val keys = LinkedHashSet<String>(7)
+        repeat(7) { idx ->
+            if (idx > 0) cal.add(Calendar.DAY_OF_YEAR, -1)
+            keys.add(formatter.format(cal.time))
+        }
+        return keys
+    }
 
     init {
         bootstrap()
@@ -244,6 +414,62 @@ class AnkiViewModel(
                     emit(emptyList())
                 }
 
+            val safeAnnouncementsFlow = repository.observeActiveAnnouncements()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeGlobalDecksFlow = repository.observeGlobalDecks()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeGlobalCardsFlow = repository.observeGlobalCards()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeLeaderboardFlow = repository.observeLeaderboard()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeTryoutLogsFlow = repository.observeTryoutLogs()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeWeeklyClaimsFlow = repository.observeWeeklyQuestClaims()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeKaiwaLogsFlow = repository.observeKaiwaLogs()
+                .onStart { emit(emptyList()) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(emptyList())
+                }
+
+            val safeSenseiMemoryFlow = repository.observeSenseiMemory()
+                .onStart { emit(null) }
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    emit(null)
+                }
+
             val cloudProfileBundle = combine(
                 initializedProfileFlow,
                 safeProfileFlow,
@@ -266,6 +492,34 @@ class AnkiViewModel(
                 )
             }
 
+            val examsAndSenseiBundle = combine(
+                safeTryoutLogsFlow,
+                safeWeeklyClaimsFlow,
+                safeKaiwaLogsFlow,
+                safeSenseiMemoryFlow
+            ) { tryouts, claims, kaiwas, memory ->
+                ExamsAndSenseiBundle(tryouts, claims, kaiwas, memory)
+            }
+
+            val globalAndSocialBundle = combine(
+                safeAnnouncementsFlow,
+                safeGlobalDecksFlow,
+                safeGlobalCardsFlow,
+                safeLeaderboardFlow,
+                examsAndSenseiBundle
+            ) { announcements, globalDecks, globalCards, leaderboard, extra ->
+                GlobalAndSocialBundle(
+                    announcements = announcements,
+                    globalDecks = globalDecks,
+                    globalCards = globalCards,
+                    leaderboard = leaderboard,
+                    tryoutLogs = extra.tryoutLogs,
+                    weeklyClaims = extra.weeklyClaims,
+                    kaiwaLogs = extra.kaiwaLogs,
+                    senseiMemory = extra.senseiMemory
+                )
+            }
+
             val localFlow = combine(
                 ankiStorage.customDecks,
                 ankiStorage.customCards,
@@ -279,9 +533,10 @@ class AnkiViewModel(
             combine(
                 cloudProfileBundle,
                 cloudCollectionsBundle,
+                globalAndSocialBundle,
                 localFlow,
                 assistPrefs.reminderSettings
-            ) { (profile, cloudReady, _), cloud, local, reminder ->
+            ) { (profile, cloudReady, _), cloud, social, local, reminder ->
                 // Merge cloud + local custom decks (cloud is authoritative when present)
                 val mergedCustomDecksMap = LinkedHashMap<String, FlashcardDeck>()
                 cloud.customDecks.forEach { d ->
@@ -301,6 +556,10 @@ class AnkiViewModel(
                 local.customCards.forEach { c ->
                     if (c.id !in mergedCustomCardsMap) mergedCustomCardsMap[c.id] = c
                 }
+
+                // Official admin-published global decks & cards
+                val officialGlobalDecks = social.globalDecks.map { it.toFlashcardDeck() }
+                val officialGlobalCards = social.globalCards.map { it.toFlashcardItem() }
 
                 // Merge cloud + local SM-2 SRS progress (pick fresher timestamp or higher review count)
                 val mergedSrs = HashMap<String, CardSrsProgress>(
@@ -330,8 +589,12 @@ class AnkiViewModel(
                     }
                 }
 
-                val allDecks = mergedCustomDecksMap.values.toList() + AnkiDeckCatalog.builtInDecks
-                val allCards = mergedCustomCardsMap.values.toList() + AnkiDeckCatalog.builtInCards
+                val allDecks = mergedCustomDecksMap.values.toList() +
+                    officialGlobalDecks +
+                    AnkiDeckCatalog.builtInDecks
+                val allCards = mergedCustomCardsMap.values.toList() +
+                    officialGlobalCards +
+                    AnkiDeckCatalog.builtInCards
                 val cardsByDeck = allCards.groupBy { it.deckId }
                 val now = System.currentTimeMillis()
                 val deckCounts = HashMap<String, DeckDueCounts>(allDecks.size)
@@ -393,6 +656,81 @@ class AnkiViewModel(
                     reminderMinute = reminder.minute
                 )
 
+                // Compute live Weekly Quests for current ISO week
+                val weekKey = currentWeekKey()
+                val claimedThisWeek = social.weeklyClaims
+                    .filter { it.weekKey == weekKey }
+                    .map { it.questId }
+                    .toSet()
+                val last7Keys = last7DateKeys()
+                val weeklyReviews = last7Keys.sumOf { mergedHistory[it] ?: 0 }
+                val activeDaysLast7 = last7Keys.count { (mergedHistory[it] ?: 0) > 0 }
+                val sevenDaysAgoMillis = now - 7L * 24L * 60L * 60L * 1000L
+                val weeklyTryouts = social.tryoutLogs.count { log ->
+                    val ts = log.createdAt?.toDate()?.time ?: now
+                    ts >= sevenDaysAgoMillis
+                }
+                val masteredAndReview = statsMastered + statsReview
+
+                val weeklyQuests = listOf(
+                    WeeklyQuestStatus(
+                        id = "quest_reviews_40",
+                        title = "Pejuang Hafalan Mingguan",
+                        description = "Ulas 40 kartu flashcard dalam 7 hari terakhir",
+                        progress = weeklyReviews.coerceAtMost(40),
+                        target = 40,
+                        rewardXp = 60,
+                        rewardGems = 25,
+                        isClaimed = "quest_reviews_40" in claimedThisWeek
+                    ),
+                    WeeklyQuestStatus(
+                        id = "quest_tryout_1",
+                        title = "Uji Nyali Tryout JLPT/JFT",
+                        description = "Selesaikan minimal 1 simulasi tryout berwaktu minggu ini",
+                        progress = weeklyTryouts.coerceAtMost(1),
+                        target = 1,
+                        rewardXp = 90,
+                        rewardGems = 40,
+                        isClaimed = "quest_tryout_1" in claimedThisWeek
+                    ),
+                    WeeklyQuestStatus(
+                        id = "quest_streak_3",
+                        title = "Konsistensi 3 Hari Beruntun",
+                        description = "Pertahankan streak belajar minimal 3 hari",
+                        progress = profile.streakCount.coerceAtMost(3),
+                        target = 3,
+                        rewardXp = 50,
+                        rewardGems = 20,
+                        isClaimed = "quest_streak_3" in claimedThisWeek
+                    ),
+                    WeeklyQuestStatus(
+                        id = "quest_active_days_4",
+                        title = "Disiplin 4 Hari Aktif",
+                        description = "Aktif belajar di 4 hari berbeda dalam 7 hari terakhir",
+                        progress = activeDaysLast7.coerceAtMost(4),
+                        target = 4,
+                        rewardXp = 80,
+                        rewardGems = 35,
+                        isClaimed = "quest_active_days_4" in claimedThisWeek
+                    ),
+                    WeeklyQuestStatus(
+                        id = "quest_mastery_10",
+                        title = "Penakluk Kartu Master",
+                        description = "Capai 10 kartu berstatus Review atau Mastered",
+                        progress = masteredAndReview.coerceAtMost(10),
+                        target = 10,
+                        rewardXp = 70,
+                        rewardGems = 30,
+                        isClaimed = "quest_mastery_10" in claimedThisWeek
+                    )
+                )
+
+                val uid = profile.userId.ifBlank { profile.id }
+                val sortedByXp = social.leaderboard.sortedByDescending { it.xp }
+                val myRank = sortedByXp.indexOfFirst { (it.userId.ifBlank { it.id }) == uid }
+                    .takeIf { it >= 0 }
+                    ?.plus(1)
+
                 AnkiDashboardData(
                     profile = profile,
                     onboardingProfile = onboarding,
@@ -418,7 +756,16 @@ class AnkiViewModel(
                     totalLifetimeReviews = totalLifetimeReviews,
                     retentionPercent = retentionPercent,
                     cloudMastery = cloud.masteryByCardId,
-                    cloudDailyDates = cloudDailyDates
+                    cloudDailyDates = cloudDailyDates,
+                    announcements = social.announcements,
+                    leaderboard = sortedByXp,
+                    tryoutLogs = social.tryoutLogs,
+                    kaiwaLogs = social.kaiwaLogs,
+                    senseiMemory = social.senseiMemory,
+                    weeklyQuests = weeklyQuests,
+                    currentWeekKey = weekKey,
+                    claimableQuestCount = weeklyQuests.count { it.canClaim },
+                    myLeaderboardRank = myRank
                 )
             }
                 .flowOn(Dispatchers.Default)
@@ -430,7 +777,35 @@ class AnkiViewModel(
                 }
                 .collect { dashboard ->
                     _uiState.value = AnkiUiState.Success(dashboard)
+                    if (dashboard.cloudProfileLoaded && !initialLeaderboardSynced && dashboard.profile.userId != "unauthenticated") {
+                        initialLeaderboardSynced = true
+                        syncLeaderboardInBackground(dashboard, xpDelta = 0)
+                    }
                 }
+        }
+    }
+
+    private fun syncLeaderboardInBackground(
+        dashboard: AnkiDashboardData,
+        xpDelta: Int = 0,
+        profileOverride: UserProfile? = null
+    ) {
+        val baseProfile = profileOverride ?: dashboard.profile
+        val uid = baseProfile.userId.ifBlank { baseProfile.id }
+        if (uid.isBlank() || uid == "unauthenticated") return
+        val existingEntry = dashboard.leaderboard.firstOrNull { (it.userId.ifBlank { it.id }) == uid }
+        val updatedProfile = baseProfile.copy(
+            xp = (baseProfile.xp + xpDelta).coerceAtLeast(0),
+            todayXp = (baseProfile.todayXp + xpDelta).coerceAtLeast(0)
+        )
+        viewModelScope.launch {
+            repository.upsertLeaderboardEntry(
+                profile = updatedProfile,
+                masteredCount = dashboard.statsMasteredCount,
+                weeklyXpDelta = xpDelta,
+                weekKey = currentWeekKey(),
+                existingEntry = existingEntry
+            )
         }
     }
 
@@ -439,6 +814,24 @@ class AnkiViewModel(
         val customDecks: List<CloudCustomDeck>,
         val customCards: List<CloudCustomCard>,
         val dailyActivity: List<CloudDailyActivity>
+    )
+
+    private data class ExamsAndSenseiBundle(
+        val tryoutLogs: List<TryoutLog>,
+        val weeklyClaims: List<WeeklyQuestClaim>,
+        val kaiwaLogs: List<KaiwaLog>,
+        val senseiMemory: SenseiMemoryProfile?
+    )
+
+    private data class GlobalAndSocialBundle(
+        val announcements: List<CloudAnnouncement>,
+        val globalDecks: List<CloudGlobalDeck>,
+        val globalCards: List<CloudGlobalCard>,
+        val leaderboard: List<LeaderboardEntry>,
+        val tryoutLogs: List<TryoutLog>,
+        val weeklyClaims: List<WeeklyQuestClaim>,
+        val kaiwaLogs: List<KaiwaLog>,
+        val senseiMemory: SenseiMemoryProfile?
     )
 
     private data class LocalAnkiBundle(
@@ -477,6 +870,16 @@ class AnkiViewModel(
                 showRomaji = profile.preferRomaji
             )
             if (result.isSuccess) {
+                currentDashboard()?.let { dash ->
+                    syncLeaderboardInBackground(
+                        dashboard = dash,
+                        xpDelta = 0,
+                        profileOverride = dash.profile.copy(
+                            displayName = profile.nickname,
+                            japaneseLevel = profile.level.name
+                        )
+                    )
+                }
                 _snackbarMessage.value = "Profil & rencana belajarmu tersimpan ke cloud!"
             } else {
                 _snackbarMessage.value = "Profil disimpan lokal & akan tersinkron otomatis saat online."
@@ -494,11 +897,13 @@ class AnkiViewModel(
             _snackbarMessage.value = "Deck \"${deck.title}\" masih kosong. Tambahkan kartu dulu ya!"
             return
         }
+        val buriedIds = ankiStorage.currentBuriedIds()
         val queue = AnkiSrsEngine.buildStudyQueue(
             cards = cards,
             progressMap = data.srsProgress,
             maxNewPerSession = 20,
-            cramMode = cramMode
+            cramMode = cramMode,
+            buriedCardIds = if (cramMode) emptySet() else buriedIds
         ).ifEmpty {
             AnkiSrsEngine.buildStudyQueue(cards, data.srsProgress, cramMode = true)
         }
@@ -509,28 +914,130 @@ class AnkiViewModel(
         )
     }
 
-    fun startDailyReviewAll() {
+    fun startDailyReviewAll(track: StudyTrack? = null) {
         val data = currentDashboard() ?: return
+        val activeTrack = track ?: StudyTrack.fromId(selectedTrackId.value) ?: StudyTrack.ALL
+        val scopedDeckIds = if (activeTrack == StudyTrack.ALL) {
+            null
+        } else {
+            data.decks.filter { activeTrack.matches(it) }.map { it.id }.toSet()
+        }
+        val poolCards = if (scopedDeckIds == null) {
+            data.allCards
+        } else {
+            data.allCards.filter { it.deckId in scopedDeckIds }
+        }
+        if (poolCards.isEmpty()) {
+            _snackbarMessage.value = "Belum ada kartu di materi ${activeTrack.shortTitle}."
+            return
+        }
+        val buriedIds = ankiStorage.currentBuriedIds()
         val queue = AnkiSrsEngine.buildStudyQueue(
-            cards = data.allCards,
+            cards = poolCards,
             progressMap = data.srsProgress,
             maxNewPerSession = 15,
-            cramMode = false
+            cramMode = false,
+            buriedCardIds = buriedIds,
+            shuffleOrder = true
         ).ifEmpty {
-            data.allCards.shuffled().take(20)
+            poolCards.shuffled().take(20)
         }
         val virtualDeck = FlashcardDeck(
             id = "daily_review_all",
-            title = "Ulasan Harian Campuran",
-            subtitle = "Semua kartu jatuh tempo dari seluruh deck",
+            title = if (activeTrack == StudyTrack.ALL) {
+                "Ulasan Harian Campuran"
+            } else {
+                "Ulasan • ${activeTrack.shortTitle}"
+            },
+            subtitle = if (activeTrack == StudyTrack.ALL) {
+                "Kartu acak jatuh tempo dari seluruh deck"
+            } else {
+                "Kartu acak jatuh tempo dari ${activeTrack.title}"
+            },
             category = DeckCategory.KOTOBA,
-            levelBadge = "SRS",
-            accent = DeckAccent.TORII
+            levelBadge = activeTrack.badge,
+            accent = activeTrack.accent
         )
         _activeSession.value = ActiveStudySession(
             deck = virtualDeck,
             queue = queue
         )
+    }
+
+    fun startPracticeRangeStudy(
+        title: String,
+        subtitle: String,
+        levelBadge: String,
+        category: DeckCategory,
+        accent: DeckAccent,
+        cards: List<FlashcardItem>,
+        cramMode: Boolean = true
+    ) {
+        val data = currentDashboard() ?: return
+        if (cards.isEmpty()) {
+            _snackbarMessage.value = "Belum ada kartu di rentang bab yang dipilih."
+            return
+        }
+        lastRangeStudySpec = PracticeRangeStudySpec(
+            title = title,
+            subtitle = subtitle,
+            levelBadge = levelBadge,
+            category = category,
+            accent = accent,
+            cards = cards
+        )
+        val buriedIds = ankiStorage.currentBuriedIds()
+        val queue = if (cramMode) {
+            cards.shuffled()
+        } else {
+            AnkiSrsEngine.buildStudyQueue(
+                cards = cards,
+                progressMap = data.srsProgress,
+                maxNewPerSession = 50,
+                cramMode = false,
+                buriedCardIds = buriedIds,
+                shuffleOrder = true
+            ).ifEmpty {
+                cards.shuffled()
+            }
+        }
+        val virtualDeck = FlashcardDeck(
+            id = "practice_range_${category.name.lowercase()}",
+            title = title,
+            subtitle = subtitle,
+            category = category,
+            levelBadge = levelBadge,
+            accent = accent
+        )
+        _activeSession.value = ActiveStudySession(
+            deck = virtualDeck,
+            queue = queue,
+            cramMode = cramMode
+        )
+    }
+
+    fun restartCurrentSessionCram() {
+        val session = _activeSession.value ?: return
+        when {
+            session.deck.id == "daily_review_all" -> startDailyReviewAll()
+            session.deck.id.startsWith("practice_range_") -> {
+                val spec = lastRangeStudySpec
+                if (spec != null) {
+                    startPracticeRangeStudy(
+                        title = spec.title,
+                        subtitle = spec.subtitle,
+                        levelBadge = spec.levelBadge,
+                        category = spec.category,
+                        accent = spec.accent,
+                        cards = spec.cards,
+                        cramMode = true
+                    )
+                } else {
+                    closeStudySession()
+                }
+            }
+            else -> startDeckStudy(session.deck.id, cramMode = true)
+        }
     }
 
     fun revealCurrentCard() {
@@ -557,9 +1064,15 @@ class AnkiViewModel(
         val nextTodayReviews = (data.todayReviewedCount + 1).coerceAtMost(10000)
 
         val remaining = session.queue.drop(1).toMutableList()
-        if (grade == AnkiGrade.AGAIN) {
-            val insertAt = remaining.size.coerceAtMost(2)
+        // Mastery loop: card ONLY leaves the queue once graded EASY ("Mudah").
+        val insertAt = AnkiSrsEngine.requeueIndexUntilEasy(grade, remaining.size)
+        if (insertAt != null) {
             remaining.add(insertAt, card)
+        }
+        val nextEasyCardIds = if (grade == AnkiGrade.EASY) {
+            session.easyCardIds + card.id
+        } else {
+            session.easyCardIds
         }
 
         val xpDelta = when (grade) {
@@ -573,13 +1086,15 @@ class AnkiViewModel(
             card = card,
             previousProgress = prevProgress,
             previousQueue = session.queue,
+            previousEasyCardIds = session.easyCardIds,
             wasRemembered = grade.remembered,
             wasAgain = grade == AnkiGrade.AGAIN,
             xpDelta = xpDelta
         )
 
-        _activeSession.value = session.copy(
+        val updatedSession = session.copy(
             queue = remaining,
+            easyCardIds = nextEasyCardIds,
             isRevealed = false,
             reviewedCount = session.reviewedCount + 1,
             rememberedCount = session.rememberedCount + if (grade.remembered) 1 else 0,
@@ -587,6 +1102,22 @@ class AnkiViewModel(
             xpEarned = session.xpEarned + xpDelta,
             undoHistory = (session.undoHistory + undoEntry).takeLast(15)
         )
+        _activeSession.value = updatedSession
+
+        val rewardHint = "+${updatedSession.xpEarned} XP"
+        val celebratedStreak = checkAndCelebrateStreak(
+            data = data,
+            todayKey = todayKey,
+            nextTodayReviews = nextTodayReviews,
+            rewardSuffix = if (updatedSession.isFinished) rewardHint else "+$xpDelta XP"
+        )
+        if (!celebratedStreak && updatedSession.isFinished) {
+            _celebrationEvent.value = CelebrationEvent(
+                type = CelebrationType.SESSION_COMPLETE,
+                title = "Semua Kartu Mudah!",
+                subtitle = "${updatedSession.easyCount} kartu tuntas • ${updatedSession.reviewedCount} ulasan • +${updatedSession.xpEarned} XP"
+            )
+        }
 
         // Sync full SM-2 SRS state, daily activity heatmap, and XP/streak to Firestore
         viewModelScope.launch {
@@ -607,7 +1138,55 @@ class AnkiViewModel(
                 xpDelta = xpDelta,
                 gemsDelta = if (grade.remembered) 1 else 0
             )
+            syncLeaderboardInBackground(data, xpDelta = xpDelta)
         }
+    }
+
+    fun buryCurrentCard() {
+        val session = _activeSession.value ?: return
+        val card = session.currentCard ?: return
+        val data = currentDashboard() ?: return
+
+        ankiStorage.buryCardToday(card.id)
+        val undoEntry = UndoReviewEntry(
+            card = card,
+            previousProgress = data.srsProgress[card.id],
+            previousQueue = session.queue,
+            previousEasyCardIds = session.easyCardIds,
+            wasRemembered = false,
+            wasAgain = false,
+            xpDelta = 0,
+            wasBuried = true
+        )
+        _activeSession.value = session.copy(
+            queue = session.queue.drop(1),
+            isRevealed = false,
+            undoHistory = (session.undoHistory + undoEntry).takeLast(15)
+        )
+        _snackbarMessage.value = "Kartu ditunda sampai besok (Bury)."
+    }
+
+    fun resetCurrentCardProgress() {
+        val session = _activeSession.value ?: return
+        val card = session.currentCard ?: return
+        ankiStorage.resetCardProgress(card.id)
+        _activeSession.value = session.copy(isRevealed = false)
+        viewModelScope.launch {
+            repository.deleteCardSrsProgress(sanitizeCardId(card.id))
+        }
+        _snackbarMessage.value = "Progres kartu direset menjadi Baru."
+    }
+
+    fun cycleCardFlag(cardId: String) {
+        val nextFlag = ankiStorage.cycleCardFlag(cardId)
+        val label = when (nextFlag) {
+            1 -> "Bendera Merah dipasang"
+            2 -> "Bendera Oranye dipasang"
+            3 -> "Bendera Hijau dipasang"
+            4 -> "Bendera Biru dipasang"
+            else -> "Bendera kartu dihapus"
+        }
+        _snackbarMessage.value = label
     }
 
     fun undoLastGrade() {
@@ -615,11 +1194,22 @@ class AnkiViewModel(
         val last = session.undoHistory.lastOrNull() ?: return
         val data = currentDashboard()
 
+        if (last.wasBuried) {
+            ankiStorage.unburyCardToday(last.card.id)
+            _activeSession.value = session.copy(
+                queue = last.previousQueue,
+                isRevealed = false,
+                undoHistory = session.undoHistory.dropLast(1)
+            )
+            return
+        }
+
         ankiStorage.restoreCardProgress(last.card.id, last.previousProgress)
         ankiStorage.incrementTodayReviewCount(-1)
 
         _activeSession.value = session.copy(
             queue = last.previousQueue,
+            easyCardIds = last.previousEasyCardIds,
             isRevealed = false,
             reviewedCount = (session.reviewedCount - 1).coerceAtLeast(0),
             rememberedCount = (session.rememberedCount - if (last.wasRemembered) 1 else 0).coerceAtLeast(0),
@@ -782,6 +1372,23 @@ class AnkiViewModel(
         ankiStorage.incrementTodayReviewCount(3)
         val todayKey = ankiStorage.todayKey()
         val nextTodayReviews = (data.todayReviewedCount + 3).coerceAtMost(10000)
+
+        val rewardLabel = "+$xp XP • +$gems Koban"
+        val celebratedStreak = checkAndCelebrateStreak(
+            data = data,
+            todayKey = todayKey,
+            nextTodayReviews = nextTodayReviews,
+            rewardSuffix = rewardLabel
+        )
+        if (!celebratedStreak) {
+            val cleanTitle = message.substringBefore("!").trim().ifBlank { "Kuis Selesai" } + "!"
+            _celebrationEvent.value = CelebrationEvent(
+                type = CelebrationType.QUIZ_SUCCESS,
+                title = cleanTitle,
+                subtitle = rewardLabel
+            )
+        }
+
         viewModelScope.launch {
             repository.syncDailyActivity(
                 dateKey = todayKey,
@@ -793,6 +1400,7 @@ class AnkiViewModel(
                 xpDelta = xp,
                 gemsDelta = gems
             )
+            syncLeaderboardInBackground(data, xpDelta = xp)
             _snackbarMessage.value = message
         }
     }
@@ -809,6 +1417,174 @@ class AnkiViewModel(
             _snackbarMessage.value = "Pengaturan hafalan disimpan ke cloud."
         }
     }
+
+    fun recordKaiwaSession(
+        scenarioId: String,
+        scenarioTitle: String,
+        score: Int,
+        turns: Int,
+        summary: String,
+        transcriptJson: String = "",
+        senseiTakeaway: String = "",
+        focusTopics: List<String> = emptyList(),
+        weakPoints: List<String> = emptyList(),
+        updatedMemory: SenseiMemoryProfile? = null,
+        showCelebration: Boolean = true
+    ) {
+        val data = currentDashboard() ?: return
+        val xp = (15 + turns * 5).coerceIn(15, 60)
+        val gems = if (score >= 80) 8 else 5
+        ankiStorage.incrementTodayReviewCount(turns.coerceAtLeast(1))
+        val todayKey = ankiStorage.todayKey()
+        val nextTodayReviews = (data.todayReviewedCount + turns.coerceAtLeast(1)).coerceAtMost(10000)
+        if (showCelebration) {
+            val celebratedStreak = checkAndCelebrateStreak(
+                data = data,
+                todayKey = todayKey,
+                nextTodayReviews = nextTodayReviews,
+                rewardSuffix = "+$xp XP • +$gems Koban"
+            )
+            if (!celebratedStreak) {
+                _celebrationEvent.value = CelebrationEvent(
+                    type = CelebrationType.QUIZ_SUCCESS,
+                    title = "Sesi Kaiwa Sensei Selesai!",
+                    subtitle = "Skor $score/100 • Transkrip & catatan Sensei tersimpan"
+                )
+            }
+        }
+        viewModelScope.launch {
+            repository.saveKaiwaLog(
+                scenarioId = scenarioId,
+                mode = "voice_tektok",
+                score = score.coerceIn(0, 100),
+                xpEarned = xp,
+                summary = summary,
+                scenarioTitle = scenarioTitle,
+                transcriptJson = transcriptJson,
+                senseiTakeaway = senseiTakeaway,
+                focusTopics = focusTopics,
+                weakPoints = weakPoints,
+                turnsCount = turns.coerceAtLeast(0)
+            )
+            if (updatedMemory != null) {
+                repository.saveSenseiMemory(
+                    memory = updatedMemory,
+                    existsInCloud = data.senseiMemory != null
+                )
+            }
+            repository.syncDailyActivity(
+                dateKey = todayKey,
+                reviewCount = nextTodayReviews,
+                existsInCloud = todayKey in data.cloudDailyDates
+            )
+            repository.awardXpAndGems(
+                currentProfile = data.profile,
+                xpDelta = xp,
+                gemsDelta = gems
+            )
+            syncLeaderboardInBackground(data, xpDelta = xp)
+            _snackbarMessage.value = "Transkrip & memori Sensei tersimpan! (+$xp XP, +$gems Koban)"
+        }
+    }
+
+    fun recordTryoutResult(
+        examType: String,
+        scorePercent: Int,
+        correctCount: Int,
+        totalQuestions: Int,
+        passed: Boolean,
+        durationSeconds: Int,
+        vocabPercent: Int,
+        grammarPercent: Int,
+        listeningPercent: Int,
+        weakestSection: String
+    ) {
+        val data = currentDashboard() ?: return
+        val xpEarned = if (passed) 95 else (40 + (scorePercent / 2)).coerceIn(40, 80)
+        val gemsEarned = if (passed) 30 else 12
+        ankiStorage.incrementTodayReviewCount(totalQuestions.coerceAtMost(15))
+        val todayKey = ankiStorage.todayKey()
+        val nextTodayReviews = (data.todayReviewedCount + totalQuestions.coerceAtMost(15)).coerceAtMost(10000)
+        val label = when (examType) {
+            "JFT_BASIC" -> "JFT-Basic A2"
+            "JLPT_N4" -> "JLPT N4"
+            "JLPT_N3" -> "JLPT N3"
+            else -> "JLPT N5"
+        }
+
+        val celebratedStreak = checkAndCelebrateStreak(
+            data = data,
+            todayKey = todayKey,
+            nextTodayReviews = nextTodayReviews,
+            rewardSuffix = "Tryout $label $scorePercent% • +$xpEarned XP"
+        )
+        if (!celebratedStreak) {
+            _celebrationEvent.value = CelebrationEvent(
+                type = if (passed) CelebrationType.TRYOUT_VICTORY else CelebrationType.QUIZ_SUCCESS,
+                title = if (passed) "Tryout $label Lulus!" else "Tryout $label Selesai!",
+                subtitle = "Nilai $scorePercent% ($correctCount/$totalQuestions) • +$xpEarned XP • +$gemsEarned Koban"
+            )
+        }
+
+        viewModelScope.launch {
+            repository.saveTryoutLog(
+                examType = examType,
+                scorePercent = scorePercent,
+                correctCount = correctCount,
+                totalQuestions = totalQuestions,
+                passed = passed,
+                durationSeconds = durationSeconds,
+                xpEarned = xpEarned,
+                vocabPercent = vocabPercent,
+                grammarPercent = grammarPercent,
+                listeningPercent = listeningPercent,
+                weakestSection = weakestSection
+            )
+            repository.syncDailyActivity(
+                dateKey = todayKey,
+                reviewCount = nextTodayReviews,
+                existsInCloud = todayKey in data.cloudDailyDates
+            )
+            repository.awardXpAndGems(
+                currentProfile = data.profile,
+                xpDelta = xpEarned,
+                gemsDelta = gemsEarned
+            )
+            syncLeaderboardInBackground(data, xpDelta = xpEarned)
+            _snackbarMessage.value = "Hasil Tryout $label tersimpan! (+$xpEarned XP, +$gemsEarned Koban)"
+        }
+    }
+
+    fun claimWeeklyQuest(quest: WeeklyQuestStatus) {
+        val data = currentDashboard() ?: return
+        if (!quest.canClaim) return
+        viewModelScope.launch {
+            val res = repository.claimWeeklyQuest(
+                weekKey = data.currentWeekKey.ifBlank { currentWeekKey() },
+                questId = quest.id,
+                rewardXp = quest.rewardXp,
+                rewardGems = quest.rewardGems
+            )
+            if (res.isSuccess) {
+                repository.awardXpAndGems(
+                    currentProfile = data.profile,
+                    xpDelta = quest.rewardXp,
+                    gemsDelta = quest.rewardGems
+                )
+                syncLeaderboardInBackground(data, xpDelta = quest.rewardXp)
+                _celebrationEvent.value = CelebrationEvent(
+                    type = CelebrationType.QUEST_CLAIMED,
+                    title = "Misi Mingguan Tuntas!",
+                    subtitle = "${quest.title} • +${quest.rewardXp} XP • +${quest.rewardGems} Koban"
+                )
+                _snackbarMessage.value = "Hadiah \"${quest.title}\" diklaim! (+${quest.rewardXp} XP, +${quest.rewardGems} Koban)"
+            } else {
+                _snackbarMessage.value = "Gagal mengklaim misi mingguan. Coba lagi sebentar."
+            }
+        }
+    }
+
+    fun isCurrentUserAdmin(): Boolean = repository.isCurrentUserAdmin()
 
     fun updateReminderSettings(enabled: Boolean, hour: Int, minute: Int) {
         assistPrefs.saveReminderSettings(enabled, hour, minute)

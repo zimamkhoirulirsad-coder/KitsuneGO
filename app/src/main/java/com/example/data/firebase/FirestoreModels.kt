@@ -208,10 +208,166 @@ data class KaiwaLog(
     @DocumentId val id: String = "",
     val userId: String = "",
     val scenarioId: String = "",
-    val mode: String = "pronunciation",
+    val scenarioTitle: String = "",
+    val mode: String = "voice_tektok",
     val score: Int = 0,
     val xpEarned: Int = 0,
     val summary: String = "",
+    val transcriptJson: String = "",
+    val senseiTakeaway: String = "",
+    val focusTopics: List<String> = emptyList(),
+    val weakPoints: List<String> = emptyList(),
+    val turnsCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SenseiMemoryProfile(
+    @DocumentId val id: String = "profile",
+    val userId: String = "",
+    val coachSummary: String = "",
+    val strengths: List<String> = emptyList(),
+    val weakAreas: List<String> = emptyList(),
+    val recommendedNextTopic: String = "",
+    val recommendedScenarioId: String = "",
+    val practicedTopics: List<String> = emptyList(),
+    val totalVoiceSessions: Int = 0,
+    val totalVoiceTurns: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudAnnouncement(
+    @DocumentId val id: String = "",
+    val announcementId: String = "",
+    val title: String = "",
+    val message: String = "",
+    val accent: String = DeckAccent.TORII.name,
+    val active: Boolean = true,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun accentEnum(): DeckAccent =
+        DeckAccent.entries.firstOrNull { it.name == accent } ?: DeckAccent.TORII
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudGlobalDeck(
+    @DocumentId val id: String = "",
+    val deckId: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val category: String = DeckCategory.IRODORI.name,
+    val levelBadge: String = "Resmi",
+    val accent: String = DeckAccent.MATCHA.name,
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toFlashcardDeck(): FlashcardDeck = FlashcardDeck(
+        id = deckId.ifBlank { id },
+        title = title.ifBlank { "Deck Resmi" },
+        subtitle = subtitle,
+        category = DeckCategory.entries.firstOrNull { it.name == category } ?: DeckCategory.IRODORI,
+        levelBadge = levelBadge.ifBlank { "Resmi" },
+        accent = DeckAccent.entries.firstOrNull { it.name == accent } ?: DeckAccent.MATCHA,
+        isCustom = false,
+        isGlobal = true
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class CloudGlobalCard(
+    @DocumentId val id: String = "",
+    val cardId: String = "",
+    val deckId: String = "",
+    val category: String = DeckCategory.KOTOBA.name,
+    val front: String = "",
+    val reading: String = "",
+    val romaji: String = "",
+    val meaningId: String = "",
+    val onyomi: String = "",
+    val kunyomi: String = "",
+    val exampleJp: String = "",
+    val exampleId: String = "",
+    val noteId: String = "",
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun toFlashcardItem(): FlashcardItem = FlashcardItem(
+        id = cardId.ifBlank { id },
+        deckId = deckId,
+        category = DeckCategory.entries.firstOrNull { it.name == category } ?: DeckCategory.KOTOBA,
+        front = front,
+        reading = reading,
+        romaji = romaji,
+        meaningId = meaningId,
+        onyomi = onyomi,
+        kunyomi = kunyomi,
+        exampleJp = exampleJp,
+        exampleId = exampleId,
+        noteId = noteId,
+        tag = "Resmi",
+        isCustom = false,
+        isGlobal = true
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class LeaderboardEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "Pelajar Kitsune",
+    val xp: Int = 0,
+    val weeklyXp: Int = 0,
+    val weekKey: String = "",
+    val streakCount: Int = 1,
+    val japaneseLevel: String = JapaneseLevel.BASIC_KANA.name,
+    val masteredCount: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TryoutLog(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val logId: String = "",
+    val examType: String = "JLPT_N5",
+    val scorePercent: Int = 0,
+    val correctCount: Int = 0,
+    val totalQuestions: Int = 15,
+    val passed: Boolean = false,
+    val durationSeconds: Int = 0,
+    val xpEarned: Int = 0,
+    val vocabPercent: Int = 0,
+    val grammarPercent: Int = 0,
+    val listeningPercent: Int = 0,
+    val weakestSection: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class WeeklyQuestClaim(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val claimId: String = "",
+    val weekKey: String = "",
+    val questId: String = "",
+    val rewardXp: Int = 0,
+    val rewardGems: Int = 0,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -20,6 +20,10 @@ private const val KEY_CUSTOM_DECKS = "custom_decks_json"
 private const val KEY_CUSTOM_CARDS = "custom_cards_json"
 private const val KEY_DAILY_REVIEWS = "daily_reviews_json"
 private const val KEY_DAILY_CARD_GOAL = "daily_card_goal"
+private const val KEY_CARD_FLAGS = "card_flags_json"
+private const val KEY_BURIED_DATE = "buried_date_key"
+private const val KEY_BURIED_IDS = "buried_card_ids_json"
+private const val KEY_SELECTED_TRACK = "selected_study_track_id"
 
 /**
  * Persistent local storage for Anki SM-2 scheduling state, custom user decks,
@@ -55,6 +59,15 @@ class AnkiStorage(context: Context, userId: String = "default") {
     private val _dailyCardGoal = MutableStateFlow(20)
     val dailyCardGoal: StateFlow<Int> = _dailyCardGoal.asStateFlow()
 
+    private val _cardFlags = MutableStateFlow<Map<String, Int>>(emptyMap())
+    val cardFlags: StateFlow<Map<String, Int>> = _cardFlags.asStateFlow()
+
+    private val _buriedTodayIds = MutableStateFlow<Set<String>>(emptySet())
+    val buriedTodayIds: StateFlow<Set<String>> = _buriedTodayIds.asStateFlow()
+
+    private val _selectedTrackId = MutableStateFlow<String?>(null)
+    val selectedTrackId: StateFlow<String?> = _selectedTrackId.asStateFlow()
+
     init {
         ioScope.launch {
             _srsProgress.value = loadSrsProgress()
@@ -62,6 +75,9 @@ class AnkiStorage(context: Context, userId: String = "default") {
             _customCards.value = loadCustomCards()
             _dailyReviewHistory.value = loadDailyReviewHistory()
             _dailyCardGoal.value = prefs.getInt(KEY_DAILY_CARD_GOAL, 20).coerceIn(5, 200)
+            _cardFlags.value = loadCardFlags()
+            _buriedTodayIds.value = loadBuriedTodayIds()
+            _selectedTrackId.value = prefs.getString(KEY_SELECTED_TRACK, null)
         }
     }
 
@@ -112,6 +128,44 @@ class AnkiStorage(context: Context, userId: String = "default") {
         val clamped = goal.coerceIn(5, 200)
         _dailyCardGoal.value = clamped
         ioScope.launch { prefs.edit().putInt(KEY_DAILY_CARD_GOAL, clamped).apply() }
+    }
+
+    fun cycleCardFlag(cardId: String): Int {
+        val next = _cardFlags.value.toMutableMap()
+        val current = next[cardId] ?: 0
+        val nextFlag = (current + 1) % 5 // 0=None, 1=Red, 2=Orange, 3=Green, 4=Blue
+        if (nextFlag == 0) next.remove(cardId) else next[cardId] = nextFlag
+        _cardFlags.value = next
+        ioScope.launch { persistCardFlags(next) }
+        return nextFlag
+    }
+
+    fun currentBuriedIds(): Set<String> {
+        val savedDate = prefs.getString(KEY_BURIED_DATE, null)
+        if (savedDate != null && savedDate != todayKey()) {
+            _buriedTodayIds.value = emptySet()
+            return emptySet()
+        }
+        return _buriedTodayIds.value
+    }
+
+    fun buryCardToday(cardId: String) {
+        val today = todayKey()
+        val next = currentBuriedIds() + cardId
+        _buriedTodayIds.value = next
+        ioScope.launch { persistBuriedTodayIds(today, next) }
+    }
+
+    fun unburyCardToday(cardId: String) {
+        val today = todayKey()
+        val next = currentBuriedIds() - cardId
+        _buriedTodayIds.value = next
+        ioScope.launch { persistBuriedTodayIds(today, next) }
+    }
+
+    fun setSelectedTrackId(trackId: String) {
+        _selectedTrackId.value = trackId
+        ioScope.launch { prefs.edit().putString(KEY_SELECTED_TRACK, trackId).apply() }
     }
 
     fun addOrUpdateCustomDeck(deck: FlashcardDeck) {
@@ -322,5 +376,47 @@ class AnkiStorage(context: Context, userId: String = "default") {
         val obj = JSONObject()
         map.forEach { (k, v) -> obj.put(k, v) }
         prefs.edit().putString(KEY_DAILY_REVIEWS, obj.toString()).apply()
+    }
+
+    private fun loadCardFlags(): Map<String, Int> {
+        val raw = prefs.getString(KEY_CARD_FLAGS, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, Int>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optInt(k, 0)
+                if (v in 1..4) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistCardFlags(map: Map<String, Int>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> if (v in 1..4) obj.put(k, v) }
+        prefs.edit().putString(KEY_CARD_FLAGS, obj.toString()).apply()
+    }
+
+    private fun loadBuriedTodayIds(): Set<String> {
+        val savedDate = prefs.getString(KEY_BURIED_DATE, null)
+        if (savedDate != todayKey()) return emptySet()
+        val raw = prefs.getString(KEY_BURIED_IDS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet(arr.length()) {
+                for (i in 0 until arr.length()) add(arr.getString(i))
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    private fun persistBuriedTodayIds(dateKey: String, ids: Set<String>) {
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        prefs.edit()
+            .putString(KEY_BURIED_DATE, dateKey)
+            .putString(KEY_BURIED_IDS, arr.toString())
+            .apply()
     }
 }
