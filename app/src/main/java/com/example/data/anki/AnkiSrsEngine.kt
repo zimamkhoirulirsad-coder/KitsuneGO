@@ -1,5 +1,7 @@
 package com.example.data.anki
 
+import java.security.SecureRandom
+import kotlin.math.ceil
 import kotlin.math.roundToLong
 
 /**
@@ -216,6 +218,56 @@ object AnkiSrsEngine {
         )
     }
 
+    private object SecureKotlinRandom : kotlin.random.Random() {
+        private val secureRandom = SecureRandom()
+
+        override fun nextBits(bitCount: Int): Int =
+            if (bitCount == 0) 0 else secureRandom.nextInt() ushr (32 - bitCount)
+
+        override fun nextInt(): Int = secureRandom.nextInt()
+        override fun nextInt(until: Int): Int = secureRandom.nextInt(until)
+        override fun nextLong(): Long = secureRandom.nextLong()
+    }
+
+    /**
+     * Performs a Fisher-Yates shuffle using [random] and, when possible, swaps away
+     * adjacent duplicate card IDs so the same card never appears back-to-back.
+     */
+    fun shuffleQueue(
+        cards: List<FlashcardItem>,
+        random: kotlin.random.Random = SecureKotlinRandom
+    ): List<FlashcardItem> {
+        if (cards.size <= 1) return cards.toList()
+        val result = cards.toMutableList()
+        for (i in result.lastIndex downTo 1) {
+            val j = random.nextInt(i + 1)
+            if (i != j) {
+                val tmp = result[i]
+                result[i] = result[j]
+                result[j] = tmp
+            }
+        }
+        for (i in 1 until result.size) {
+            if (result[i].id == result[i - 1].id) {
+                val id = result[i].id
+                val candidates = result.indices.filter { idx ->
+                    result[idx].id != id &&
+                        (idx == 0 || result[idx - 1].id != id) &&
+                        (idx == result.lastIndex || result[idx + 1].id != id) &&
+                        result[i - 1].id != result[idx].id &&
+                        (i == result.lastIndex || result[i + 1].id != result[idx].id)
+                }
+                if (candidates.isNotEmpty()) {
+                    val swapIdx = candidates[random.nextInt(candidates.size)]
+                    val tmp = result[i]
+                    result[i] = result[swapIdx]
+                    result[swapIdx] = tmp
+                }
+            }
+        }
+        return result
+    }
+
     /**
      * Builds an Anki study queue prioritized from:
      * 1. Overdue LEARNING cards
@@ -234,11 +286,11 @@ object AnkiSrsEngine {
         cramMode: Boolean = false,
         buriedCardIds: Set<String> = emptySet(),
         shuffleOrder: Boolean = true,
-        random: kotlin.random.Random = kotlin.random.Random.Default
+        random: kotlin.random.Random = SecureKotlinRandom
     ): List<FlashcardItem> {
         val eligible = if (buriedCardIds.isEmpty()) cards else cards.filter { it.id !in buriedCardIds }
         if (eligible.isEmpty()) return emptyList()
-        if (cramMode) return eligible.shuffled(random).take(30)
+        if (cramMode) return shuffleQueue(eligible, random).take(30)
 
         val learning = mutableListOf<FlashcardItem>()
         val dueReviews = mutableListOf<FlashcardItem>()
@@ -259,9 +311,9 @@ object AnkiSrsEngine {
                 freshNew.take(maxNewPerSession)
         }
 
-        val pickedNew = freshNew.shuffled(random).take(maxNewPerSession)
+        val pickedNew = shuffleQueue(freshNew, random).take(maxNewPerSession)
         val combined = learning + dueReviews + pickedNew
-        return combined.shuffled(random)
+        return shuffleQueue(combined, random)
     }
 
     /**
@@ -269,16 +321,30 @@ object AnkiSrsEngine {
      * [AnkiGrade.EASY] ("Mudah"). All other grades ([AnkiGrade.AGAIN], [AnkiGrade.HARD],
      * [AnkiGrade.GOOD]) return a valid insertion index so the card always reappears until
      * every card in the session has been marked Mudah.
+     *
+     * For [AnkiGrade.AGAIN], the card is reinserted far away at a random position scaled
+     * to [remainingSize]:
+     * - remainingSize <= 0 -> 0 (only card left in session)
+     * - remainingSize in 1..4 -> remainingSize (as far as possible, never next card)
+     * - remainingSize >= 5 -> random in [minOf(n, maxOf(4, ceil(n * 0.5))), n]
      */
     fun requeueIndexUntilEasy(
         grade: AnkiGrade,
         remainingSize: Int,
-        random: kotlin.random.Random = kotlin.random.Random.Default
+        random: kotlin.random.Random = SecureKotlinRandom
     ): Int? {
         if (grade == AnkiGrade.EASY) return null
         if (remainingSize <= 0) return 0
         val spacing = when (grade) {
-            AnkiGrade.AGAIN -> random.nextInt(1, 3) // 1..2 cards away
+            AnkiGrade.AGAIN -> {
+                val minDistance = maxOf(4, ceil(remainingSize * 0.5).toInt())
+                    .coerceAtMost(remainingSize)
+                if (minDistance >= remainingSize) {
+                    remainingSize
+                } else {
+                    random.nextInt(minDistance, remainingSize + 1)
+                }
+            }
             AnkiGrade.HARD -> random.nextInt(3, 5)  // 3..4 cards away
             AnkiGrade.GOOD -> random.nextInt(5, 8)  // 5..7 cards away
             AnkiGrade.EASY -> return null

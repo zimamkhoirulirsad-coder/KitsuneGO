@@ -940,7 +940,7 @@ class AnkiViewModel(
             buriedCardIds = buriedIds,
             shuffleOrder = true
         ).ifEmpty {
-            poolCards.shuffled().take(20)
+            AnkiSrsEngine.shuffleQueue(poolCards).take(20)
         }
         val virtualDeck = FlashcardDeck(
             id = "daily_review_all",
@@ -988,7 +988,7 @@ class AnkiViewModel(
         )
         val buriedIds = ankiStorage.currentBuriedIds()
         val queue = if (cramMode) {
-            cards.shuffled()
+            AnkiSrsEngine.shuffleQueue(cards)
         } else {
             AnkiSrsEngine.buildStudyQueue(
                 cards = cards,
@@ -998,7 +998,7 @@ class AnkiViewModel(
                 buriedCardIds = buriedIds,
                 shuffleOrder = true
             ).ifEmpty {
-                cards.shuffled()
+                AnkiSrsEngine.shuffleQueue(cards)
             }
         }
         val virtualDeck = FlashcardDeck(

@@ -128,11 +128,64 @@ class ExampleUnitTest {
     assertEquals(null, AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.EASY, remainingSize = 0, random = rng))
     assertEquals(null, AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.EASY, remainingSize = 10, random = rng))
 
-    // Ordering check: AGAIN returns sooner than HARD/GOOD when queue is large enough
-    val againIdx = AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.AGAIN, remainingSize = 20, random = Random(1))!!
-    val hardIdx = AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.HARD, remainingSize = 20, random = Random(1))!!
-    val goodIdx = AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.GOOD, remainingSize = 20, random = Random(1))!!
-    assertTrue("AGAIN ($againIdx) should return before HARD ($hardIdx)", againIdx < hardIdx)
-    assertTrue("HARD ($hardIdx) should return before GOOD ($goodIdx)", hardIdx < goodIdx)
+    // AGAIN must place the card far away (at least max(4, ceil(n * 0.5)) capped at n), never immediately next
+    val smallCases = listOf(
+      1 to 1,
+      2 to 2,
+      3 to 3,
+      4 to 4,
+      5 to 4,
+      6 to 4,
+      10 to 5,
+      19 to 10,
+      20 to 10,
+      40 to 20
+    )
+    for ((remaining, expectedMin) in smallCases) {
+      val positions = (0 until 100).map {
+        AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.AGAIN, remainingSize = remaining, random = Random(100 + it))!!
+      }
+      assertTrue(
+        "AGAIN for remaining=$remaining must never return 0",
+        positions.all { it >= 1 }
+      )
+      assertTrue(
+        "AGAIN for remaining=$remaining must be >= $expectedMin and <= $remaining (got ${positions.min()}..${positions.max()})",
+        positions.all { it in expectedMin..remaining }
+      )
+      if (remaining >= 5) {
+        assertTrue(
+          "AGAIN for remaining=$remaining should vary randomly (got $positions)",
+          positions.toSet().size >= 2
+        )
+      }
+    }
+
+    // HARD and GOOD keep their existing spacing ranges (3..4 and 5..7)
+    val hardPositions = (0 until 50).map {
+      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.HARD, remainingSize = 20, random = Random(it))!!
+    }
+    val goodPositions = (0 until 50).map {
+      AnkiSrsEngine.requeueIndexUntilEasy(AnkiGrade.GOOD, remainingSize = 20, random = Random(it))!!
+    }
+    assertTrue("HARD should stay in 3..4", hardPositions.all { it in 3..4 })
+    assertTrue("GOOD should stay in 5..7", goodPositions.all { it in 5..7 })
+  }
+
+  @Test
+  fun ankiSrsEngine_shuffleQueueAvoidsConsecutiveDuplicates() {
+    val base = AnkiDeckCatalog.builtInCards.take(5)
+    val withDuplicates = base + base + base // 15 cards, each ID repeated 3 times
+    for (seed in 1..20) {
+      val shuffled = AnkiSrsEngine.shuffleQueue(withDuplicates, random = Random(seed))
+      assertEquals(withDuplicates.size, shuffled.size)
+      for (i in 1 until shuffled.size) {
+        assertNotEquals(
+          "Adjacent duplicate card ID ${shuffled[i].id} found for seed=$seed at index $i",
+          shuffled[i - 1].id,
+          shuffled[i].id
+        )
+      }
+    }
   }
 }
