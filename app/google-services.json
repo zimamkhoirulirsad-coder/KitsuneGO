@@ -22,6 +22,51 @@
           }
         },
         {
+          "client_id": "665684428037-aqedauqcacuc69hpmaemrtjmqp57lt8g.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.kitsunego.k7m2px",
+            "certificate_hash": "debb05394d34b8242b9237e3cc2a1f251777a26f"
+          }
+        },
+        {
+          "client_id": "665684428037-s3mvla7m9fbc3s2jpsvmh50ntisq0oh0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDYpeEYho5tbUQIQiqLXe7tXwoRvvULtzU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "665684428037-s3mvla7m9fbc3s2jpsvmh50ntisq0oh0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:665684428037:android:f931e4b3f2cbfaf7d2e36c",
+        "android_client_info": {
+          "package_name": "com.aistudio.superleaguepack.vxqrjm"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "665684428037-af503ei4d3rf5o6kiil827650u37t16b.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.superleaguepack.vxqrjm",
+            "certificate_hash": "33d643586139a1eb606f55e5fc6ddcd6ee1330f9"
+          }
+        },
+        {
           "client_id": "665684428037-s3mvla7m9fbc3s2jpsvmh50ntisq0oh0.apps.googleusercontent.com",
           "client_type": 3
         }
