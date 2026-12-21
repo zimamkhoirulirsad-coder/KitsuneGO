@@ -592,10 +592,25 @@ class AnkiViewModel(
                 val allDecks = mergedCustomDecksMap.values.toList() +
                     officialGlobalDecks +
                     AnkiDeckCatalog.builtInDecks
-                val allCards = mergedCustomCardsMap.values.toList() +
-                    officialGlobalCards +
+                val dynamicCards = mergedCustomCardsMap.values.toList() + officialGlobalCards
+                val allCards = if (dynamicCards.isEmpty()) {
                     AnkiDeckCatalog.builtInCards
-                val cardsByDeck = allCards.groupBy { it.deckId }
+                } else {
+                    dynamicCards + AnkiDeckCatalog.builtInCards
+                }
+                val cardsByDeck = if (dynamicCards.isEmpty()) {
+                    AnkiDeckCatalog.builtInCardsByDeck
+                } else {
+                    HashMap<String, List<FlashcardItem>>(
+                        AnkiDeckCatalog.builtInCardsByDeck.size + dynamicCards.size
+                    ).apply {
+                        putAll(AnkiDeckCatalog.builtInCardsByDeck)
+                        dynamicCards.groupBy { it.deckId }.forEach { (deckId, list) ->
+                            val existing = this[deckId]
+                            this[deckId] = if (existing == null) list else list + existing
+                        }
+                    }
+                }
                 val now = System.currentTimeMillis()
                 val deckCounts = HashMap<String, DeckDueCounts>(allDecks.size)
                 var totalNewDue = 0

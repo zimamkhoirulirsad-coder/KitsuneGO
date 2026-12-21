@@ -238,6 +238,13 @@ fun DeckHomeScreen(
     }
     val greetingJp = remember { japaneseTimeGreeting() }
 
+    val visibleAnnouncements = remember(data.announcements, dismissedAnnouncementIds) {
+        data.announcements.filter { ann ->
+            val annId = ann.announcementId.ifBlank { ann.id }
+            ann.active && annId !in dismissedAnnouncementIds
+        }.take(2)
+    }
+
     val totalNew = trackDueSummary[0]
     val totalLearning = trackDueSummary[1]
     val totalReview = trackDueSummary[2]
@@ -383,13 +390,9 @@ fun DeckHomeScreen(
             }
 
             // 1b. Live Admin Broadcast Announcements
-            val visibleAnnouncements = data.announcements.filter { ann ->
-                val annId = ann.announcementId.ifBlank { ann.id }
-                ann.active && annId !in dismissedAnnouncementIds
-            }
             if (visibleAnnouncements.isNotEmpty()) {
                 items(
-                    items = visibleAnnouncements.take(2),
+                    items = visibleAnnouncements,
                     key = { "ann_${it.announcementId.ifBlank { it.id }}" },
                     contentType = { "announcement" }
                 ) { ann ->

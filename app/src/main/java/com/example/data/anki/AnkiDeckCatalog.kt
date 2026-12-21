@@ -95,4 +95,8 @@ object AnkiDeckCatalog {
             AnkiDeckKanaAndGrammar.hiraganaCards +
             AnkiDeckKanaAndGrammar.katakanaCards
     }
+
+    val builtInCardsByDeck: Map<String, List<FlashcardItem>> by lazy {
+        builtInCards.groupBy { it.deckId }
+    }
 }

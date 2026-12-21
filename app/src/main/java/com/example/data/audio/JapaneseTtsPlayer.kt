@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
@@ -17,10 +18,27 @@ import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 import java.util.UUID
 
+enum class SpeechContext(
+    val defaultRateMultiplier: Float,
+    val defaultPitch: Float,
+    val defaultPauseAfterMs: Long
+) {
+    INDONESIAN_COACHING(defaultRateMultiplier = 1.02f, defaultPitch = 1.00f, defaultPauseAfterMs = 260L),
+    JAPANESE_DIALOGUE(defaultRateMultiplier = 0.94f, defaultPitch = 1.04f, defaultPauseAfterMs = 220L),
+    JAPANESE_EXAMPLE(defaultRateMultiplier = 0.88f, defaultPitch = 1.01f, defaultPauseAfterMs = 280L)
+}
+
 data class SpeechSegment(
     val locale: Locale,
     val text: String,
-    val rateMultiplier: Float = 1f
+    val rateMultiplier: Float = 1f,
+    val context: SpeechContext = if (locale.language == Locale.JAPANESE.language) {
+        SpeechContext.JAPANESE_DIALOGUE
+    } else {
+        SpeechContext.INDONESIAN_COACHING
+    },
+    val pitchOverride: Float? = null,
+    val pauseAfterMs: Long? = null
 )
 
 /**
@@ -35,7 +53,11 @@ class JapaneseTtsPlayer(context: Context) {
     private var pendingOnDone: (() -> Unit)? = null
     private var activeQueue: MutableList<SpeechSegment> = mutableListOf()
     private var currentUtteranceId: String? = null
+    private var pendingSilenceAfterMs: Long = 0L
+    private var isPlayingSilence: Boolean = false
     private var currentOnDone: (() -> Unit)? = null
+    private var bestJapaneseVoice: Voice? = null
+    private var bestIndonesianVoice: Voice? = null
 
     var isReady by mutableStateOf(false)
         private set
@@ -96,7 +118,12 @@ class JapaneseTtsPlayer(context: Context) {
                     }
                 })
                 mainHandler.post {
-                    isJapaneseAvailable = available
+                    bestJapaneseVoice = selectBestVoice(engine, Locale.JAPAN)
+                    bestIndonesianVoice = selectBestVoice(engine, LOCALE_INDONESIAN)
+                    bestJapaneseVoice?.let { voice ->
+                        runCatching { engine?.setVoice(voice) }
+                    }
+                    isJapaneseAvailable = available || bestJapaneseVoice != null
                     isReady = true
                     val queued = pendingSegments
                     val queuedCb = pendingOnDone
@@ -115,7 +142,42 @@ class JapaneseTtsPlayer(context: Context) {
         }
     }
 
+    private fun selectBestVoice(engine: TextToSpeech?, targetLocale: Locale): Voice? {
+        val voices = runCatching { engine?.voices }.getOrNull().orEmpty()
+        if (voices.isEmpty()) return null
+        val targetLang = targetLocale.language.lowercase(Locale.ROOT)
+        val targetCountry = targetLocale.country.uppercase(Locale.ROOT)
+        return voices
+            .filter { voice ->
+                val vLang = voice.locale?.language?.lowercase(Locale.ROOT)
+                vLang == targetLang &&
+                    voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+            }
+            .sortedWith(
+                compareByDescending<Voice> { it.locale?.country?.uppercase(Locale.ROOT) == targetCountry }
+                    .thenByDescending { !it.isNetworkConnectionRequired }
+                    .thenByDescending { it.quality }
+                    .thenBy { it.latency }
+            )
+            .firstOrNull()
+    }
+
     private fun advanceQueue() {
+        val engine = tts
+        val silenceMs = pendingSilenceAfterMs
+        if (!isPlayingSilence && silenceMs > 0L && activeQueue.isNotEmpty() && engine != null) {
+            pendingSilenceAfterMs = 0L
+            isPlayingSilence = true
+            val silenceId = "kitsune_silence_${UUID.randomUUID()}"
+            currentUtteranceId = silenceId
+            val res = engine.playSilentUtterance(silenceMs, TextToSpeech.QUEUE_ADD, silenceId)
+            if (res == TextToSpeech.SUCCESS) {
+                return
+            }
+            isPlayingSilence = false
+        }
+        isPlayingSilence = false
+        pendingSilenceAfterMs = 0L
         if (activeQueue.isNotEmpty()) {
             val next = activeQueue.removeAt(0)
             speakSingleInternal(next)
@@ -139,16 +201,33 @@ class JapaneseTtsPlayer(context: Context) {
             callback?.invoke()
             return
         }
-        val langResult = engine.setLanguage(segment.locale)
-        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
-            if (segment.locale.language == "id") {
-                engine.setLanguage(Locale.getDefault())
-            } else {
-                engine.setLanguage(Locale.JAPANESE)
+        val preferredVoice = when (segment.locale.language.lowercase(Locale.ROOT)) {
+            Locale.JAPANESE.language -> bestJapaneseVoice
+            "id" -> bestIndonesianVoice
+            else -> null
+        }
+        if (preferredVoice != null) {
+            runCatching { engine.setVoice(preferredVoice) }
+        } else {
+            val langResult = engine.setLanguage(segment.locale)
+            if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+                if (segment.locale.language == "id") {
+                    engine.setLanguage(Locale.getDefault())
+                } else {
+                    engine.setLanguage(Locale.JAPANESE)
+                }
             }
         }
-        val effectiveRate = (speechRate * segment.rateMultiplier).coerceIn(0.6f, 1.4f)
+        val effectiveRate = (speechRate * segment.rateMultiplier * segment.context.defaultRateMultiplier)
+            .coerceIn(0.6f, 1.4f)
+        val effectivePitch = (segment.pitchOverride ?: segment.context.defaultPitch)
+            .coerceIn(0.7f, 1.35f)
         engine.setSpeechRate(effectiveRate)
+        engine.setPitch(effectivePitch)
+
+        pendingSilenceAfterMs = (segment.pauseAfterMs ?: segment.context.defaultPauseAfterMs)
+            .coerceIn(0L, 1200L)
+        isPlayingSilence = false
 
         val id = "kitsune_${UUID.randomUUID()}"
         currentUtteranceId = id
@@ -156,6 +235,7 @@ class JapaneseTtsPlayer(context: Context) {
         isSpeaking = true
         val res = engine.speak(segment.text, TextToSpeech.QUEUE_FLUSH, null, id)
         if (res == TextToSpeech.ERROR) {
+            pendingSilenceAfterMs = 0L
             advanceQueue()
         }
     }
@@ -219,6 +299,8 @@ class JapaneseTtsPlayer(context: Context) {
         pendingOnDone = null
         activeQueue.clear()
         currentUtteranceId = null
+        pendingSilenceAfterMs = 0L
+        isPlayingSilence = false
         currentOnDone = null
         isSpeaking = false
         currentSpeakingLocale = null

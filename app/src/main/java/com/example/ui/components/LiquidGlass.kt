@@ -160,9 +160,9 @@ fun Modifier.liquidGlass(
     val backdrop = LocalAppBackdrop.current
     val density = LocalDensity.current
     val scale = LiquidGlassTokens.RESOLUTION_SCALE
-    val blurPx = with(density) { LiquidGlassTokens.BLUR_RADIUS_DP.dp.toPx() } * scale
-    val lensHeightPx = with(density) { LiquidGlassTokens.REFRACTION_HEIGHT_DP.dp.toPx() } * scale
-    val lensAmountPx = with(density) { LiquidGlassTokens.REFRACTION_AMOUNT_DP.dp.toPx() } * scale
+    val blurPx = remember(density, scale) { with(density) { LiquidGlassTokens.BLUR_RADIUS_DP.dp.toPx() } * scale }
+    val lensHeightPx = remember(density, scale) { with(density) { LiquidGlassTokens.REFRACTION_HEIGHT_DP.dp.toPx() } * scale }
+    val lensAmountPx = remember(density, scale) { with(density) { LiquidGlassTokens.REFRACTION_AMOUNT_DP.dp.toPx() } * scale }
     val surfaceTintColor = surfaceTint ?: themeTint.copy(alpha = LiquidGlassTokens.SURFACE_OPACITY)
 
     return drawBackdrop(
