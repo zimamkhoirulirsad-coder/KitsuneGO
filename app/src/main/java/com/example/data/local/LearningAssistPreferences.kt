@@ -31,10 +31,10 @@ private const val KEY_GEMINI_LIVE_API_KEY = "gemini_live_api_key"
 private const val KEY_GEMINI_LIVE_MODEL = "gemini_live_model"
 private const val KEY_GEMINI_LIVE_VOICE = "gemini_live_voice"
 
-val GEMINI_LIVE_VOICES: List<String> = listOf("Aoede")
+val GEMINI_LIVE_VOICES: List<String> = listOf("Gacrux")
 
 const val DEFAULT_GEMINI_LIVE_MODEL = "gemini-4-live"
-const val DEFAULT_GEMINI_LIVE_VOICE = "Aoede"
+const val DEFAULT_GEMINI_LIVE_VOICE = "Gacrux"
 
 private val LEGACY_GEMINI_LIVE_MODELS: Set<String> = setOf(
     "gemini-live-2.5-flash-preview",
