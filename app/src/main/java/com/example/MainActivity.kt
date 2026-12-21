@@ -453,6 +453,7 @@ private fun KitsuneAnkiShell(
                     cardsByDeck = successData.cardsByDeck,
                     defaultDeckId = activeKaiwaDeckId,
                     initialScenarioId = kaiwaScenarioId,
+                    assistPrefs = assistPrefs,
                     onStartScenario = { preset, deckTitle, vocab ->
                         aiViewModel.startKaiwaSession(preset, learnerContext, deckTitle, vocab)
                     },
@@ -479,6 +480,30 @@ private fun KitsuneAnkiShell(
                                 kaiwaScenarioId = null
                             }
                         }
+                    },
+                    onSaveLiveSession = { scenarioId, scenarioTitle, turns, summary, transcriptJson, senseiTakeaway ->
+                        viewModel.recordKaiwaSession(
+                            scenarioId = scenarioId,
+                            scenarioTitle = scenarioTitle,
+                            score = 85,
+                            turns = turns,
+                            summary = summary,
+                            transcriptJson = transcriptJson,
+                            senseiTakeaway = senseiTakeaway,
+                            showCelebration = true
+                        )
+                    },
+                    onSaveWordAsFlashcard = { deckId, category, front, reading, meaningId, exampleJp ->
+                        viewModel.saveCustomCard(
+                            existingId = null,
+                            deckId = deckId,
+                            category = category,
+                            front = front,
+                            reading = reading,
+                            romaji = "",
+                            meaningId = meaningId,
+                            exampleJp = exampleJp
+                        )
                     },
                     onClose = {
                         kaiwaDeckId = null

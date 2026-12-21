@@ -27,6 +27,26 @@ private const val KEY_ONBOARDING_WANTS_REMINDER = "onboarding_wants_reminder"
 private const val KEY_ONBOARDING_REMINDER_HOUR = "onboarding_reminder_hour"
 private const val KEY_ONBOARDING_REMINDER_MINUTE = "onboarding_reminder_minute"
 
+private const val KEY_GEMINI_LIVE_API_KEY = "gemini_live_api_key"
+private const val KEY_GEMINI_LIVE_MODEL = "gemini_live_model"
+private const val KEY_GEMINI_LIVE_VOICE = "gemini_live_voice"
+
+val GEMINI_LIVE_VOICES: List<String> = listOf(
+    "Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"
+)
+
+const val DEFAULT_GEMINI_LIVE_MODEL = "gemini-live-2.5-flash-preview"
+const val DEFAULT_GEMINI_LIVE_VOICE = "Kore"
+
+@Immutable
+data class LiveKaiwaSettings(
+    val apiKey: String = "",
+    val model: String = DEFAULT_GEMINI_LIVE_MODEL,
+    val voice: String = DEFAULT_GEMINI_LIVE_VOICE
+) {
+    val hasApiKey: Boolean get() = apiKey.isNotBlank()
+}
+
 enum class AppThemeMode {
     SYSTEM,
     LIGHT,
@@ -187,6 +207,31 @@ class LearningAssistPreferences(context: Context) {
 
     private val _onboardingProfile = MutableStateFlow(loadOnboardingProfile())
     val onboardingProfile: StateFlow<UserOnboardingProfile> = _onboardingProfile.asStateFlow()
+
+    private val _liveKaiwaSettings = MutableStateFlow(loadLiveKaiwaSettings())
+    val liveKaiwaSettings: StateFlow<LiveKaiwaSettings> = _liveKaiwaSettings.asStateFlow()
+
+    private fun loadLiveKaiwaSettings(): LiveKaiwaSettings = LiveKaiwaSettings(
+        apiKey = prefs.getString(KEY_GEMINI_LIVE_API_KEY, "").orEmpty().trim(),
+        model = prefs.getString(KEY_GEMINI_LIVE_MODEL, DEFAULT_GEMINI_LIVE_MODEL)
+            .orEmpty().trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL },
+        voice = prefs.getString(KEY_GEMINI_LIVE_VOICE, DEFAULT_GEMINI_LIVE_VOICE)
+            .orEmpty().trim().takeIf { it in GEMINI_LIVE_VOICES } ?: DEFAULT_GEMINI_LIVE_VOICE
+    )
+
+    fun saveLiveKaiwaSettings(apiKey: String, model: String, voice: String) {
+        val clean = LiveKaiwaSettings(
+            apiKey = apiKey.trim(),
+            model = model.trim().ifBlank { DEFAULT_GEMINI_LIVE_MODEL },
+            voice = voice.trim().takeIf { it in GEMINI_LIVE_VOICES } ?: DEFAULT_GEMINI_LIVE_VOICE
+        )
+        prefs.edit()
+            .putString(KEY_GEMINI_LIVE_API_KEY, clean.apiKey)
+            .putString(KEY_GEMINI_LIVE_MODEL, clean.model)
+            .putString(KEY_GEMINI_LIVE_VOICE, clean.voice)
+            .apply()
+        _liveKaiwaSettings.value = clean
+    }
 
     private fun loadReminderSettings(): ReminderSettings = ReminderSettings(
         enabled = prefs.getBoolean(KEY_REMINDER_ENABLED, false),

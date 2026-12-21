@@ -81,9 +81,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.ai.GeminiLiveKaiwaClient
 import com.example.data.ai.KaiwaScenarioPreset
 import com.example.data.ai.KaiwaScenarios
+import com.example.data.ai.KaiwaTranscriptCodec
+import com.example.data.ai.LiveKaiwaStatus
+import com.example.data.ai.LiveSenseiRole
+import com.example.data.ai.LiveTranscriptLine
 import com.example.data.ai.SenseiLearnerContext
+import com.example.data.anki.DeckCategory
 import com.example.data.anki.FlashcardDeck
 import com.example.data.anki.FlashcardItem
 import com.example.data.audio.JapaneseTtsPlayer
@@ -93,7 +100,10 @@ import com.example.data.audio.rememberJapaneseSpeechRecognizer
 import com.example.data.audio.rememberJapaneseTtsPlayer
 import com.example.data.firebase.KaiwaLog
 import com.example.data.firebase.SenseiMemoryProfile
+import com.example.data.local.JapaneseLevel
+import com.example.data.local.LearningAssistPreferences
 import com.example.ui.components.KaiwaTranscriptHistorySheet
+import com.example.ui.components.SaveTranscriptFlashcardDialog
 import com.example.ui.theme.FujiIndigo
 import com.example.ui.theme.KobanGold
 import com.example.ui.theme.KobanGoldDark
@@ -116,9 +126,26 @@ fun AiKaiwaScreen(
     cardsByDeck: Map<String, List<FlashcardItem>>,
     defaultDeckId: String,
     initialScenarioId: String? = null,
+    assistPrefs: LearningAssistPreferences? = null,
     onStartScenario: (KaiwaScenarioPreset, String, List<FlashcardItem>) -> Unit,
     onSendVoiceTurn: (transcript: String, language: SpeechInputLanguage) -> Unit,
     onFinalizeAndSave: (closeAfter: Boolean) -> Unit,
+    onSaveLiveSession: ((
+        scenarioId: String,
+        scenarioTitle: String,
+        turns: Int,
+        summary: String,
+        transcriptJson: String,
+        senseiTakeaway: String
+    ) -> Unit)? = null,
+    onSaveWordAsFlashcard: ((
+        deckId: String,
+        category: DeckCategory,
+        front: String,
+        reading: String,
+        meaningId: String,
+        exampleJp: String
+    ) -> Unit)? = null,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -126,6 +153,27 @@ fun AiKaiwaScreen(
     val scope = rememberCoroutineScope()
     val tts = rememberJapaneseTtsPlayer()
     val listState = rememberLazyListState()
+    val prefs = remember(context, assistPrefs) {
+        assistPrefs ?: LearningAssistPreferences(context.applicationContext)
+    }
+    val liveSettings by prefs.liveKaiwaSettings.collectAsStateWithLifecycle()
+    val liveClient = remember { GeminiLiveKaiwaClient() }
+    val liveState by liveClient.state.collectAsStateWithLifecycle()
+
+    var isLiveMode by rememberSaveable { mutableStateOf(false) }
+    var showLiveSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var liveChapter by rememberSaveable { mutableStateOf("Bebas") }
+    var liveLevelName by rememberSaveable { mutableStateOf(learnerContext.japaneseLevel.name) }
+    var liveRoleId by rememberSaveable { mutableStateOf(LiveSenseiRole.FRIENDLY_TUTOR.id) }
+    var liveSessionSaved by rememberSaveable { mutableStateOf(false) }
+    var liveDraftLine by remember { mutableStateOf<LiveTranscriptLine?>(null) }
+
+    val liveSelectedLevel = remember(liveLevelName) {
+        JapaneseLevel.entries.firstOrNull { it.name == liveLevelName } ?: JapaneseLevel.BASIC_KANA
+    }
+    val liveSelectedRole = remember(liveRoleId) {
+        LiveSenseiRole.entries.firstOrNull { it.id == liveRoleId } ?: LiveSenseiRole.FRIENDLY_TUTOR
+    }
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -161,15 +209,48 @@ fun AiKaiwaScreen(
         onSendVoiceTurn(transcript, lang)
     }
 
+    var pendingStartLiveAfterPerm by remember { mutableStateOf(false) }
+
+    fun startLiveSessionInternal() {
+        liveSessionSaved = false
+        val instruction = GeminiLiveKaiwaClient.buildSystemInstruction(
+            chapter = liveChapter,
+            scenario = activeScenario,
+            level = liveSelectedLevel,
+            role = liveSelectedRole,
+            learnerName = learnerContext.learnerName,
+            targetVocab = activeVocab
+        )
+        val kickoff = GeminiLiveKaiwaClient.buildKickoffGreeting(
+            chapter = liveChapter,
+            scenario = activeScenario,
+            role = liveSelectedRole,
+            learnerName = learnerContext.learnerName
+        )
+        liveClient.startSession(
+            apiKey = liveSettings.apiKey,
+            model = liveSettings.model,
+            voiceName = liveSettings.voice,
+            systemInstruction = instruction,
+            kickoffGreeting = kickoff
+        )
+    }
+
     val requestMicLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasMicPermission = granted
         if (granted) {
             permissionDeniedOnce = false
-            tts.stop()
-            speechRecognizer.startListening(selectedLanguage)
+            if (pendingStartLiveAfterPerm) {
+                pendingStartLiveAfterPerm = false
+                startLiveSessionInternal()
+            } else {
+                tts.stop()
+                speechRecognizer.startListening(selectedLanguage)
+            }
         } else {
+            pendingStartLiveAfterPerm = false
             permissionDeniedOnce = true
         }
     }
@@ -177,16 +258,38 @@ fun AiKaiwaScreen(
     fun triggerVoiceCapture(lang: SpeechInputLanguage = selectedLanguage) {
         tts.stop()
         if (!hasMicPermission) {
+            pendingStartLiveAfterPerm = false
             requestMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
         speechRecognizer.startListening(lang)
     }
 
+    fun saveLiveTranscriptIfNeeded() {
+        val lines = liveState.messages
+        if (lines.isEmpty() || liveSessionSaved || onSaveLiveSession == null) return
+        val turns = lines.map { it.toTranscriptTurn() }
+        val json = KaiwaTranscriptCodec.encode(turns)
+        val userCount = lines.count { it.isFromUser }.coerceAtLeast(1)
+        val title = "Live: ${activeScenario.title} ($liveChapter)"
+        val summary = "Sesi Gemini Live ($liveChapter, ${liveSelectedRole.label}, ${liveSelectedLevel.shortLabel}) • $userCount giliran bicara"
+        val takeaway = "Latihan suara real-time bersama ${liveSelectedRole.label}. Ketuk baris transkrip untuk dijadikan flashcard!"
+        onSaveLiveSession(
+            activeScenario.id,
+            title,
+            userCount,
+            summary,
+            json,
+            takeaway
+        )
+        liveSessionSaved = true
+    }
+
     fun handleBackOrClose() {
         tts.stop()
         speechRecognizer.cancel()
-        if (kaiwaState.userTurns > 0 && !kaiwaState.sessionSaved && !kaiwaState.isSavingSession) {
+        liveClient.release()
+        if (!isLiveMode && kaiwaState.userTurns > 0 && !kaiwaState.sessionSaved && !kaiwaState.isSavingSession) {
             onFinalizeAndSave(true)
         } else {
             onClose()
@@ -199,19 +302,22 @@ fun AiKaiwaScreen(
         onDispose {
             tts.stop()
             speechRecognizer.cancel()
+            liveClient.release()
         }
     }
 
-    LaunchedEffect(activeScenario.id, activeDeck?.id) {
-        tts.stop()
-        speechRecognizer.cancel()
-        lastSpokenMsgId = null
-        onStartScenario(activeScenario, activeDeck?.title ?: learnerContext.activeTrackTitle, activeVocab)
+    LaunchedEffect(activeScenario.id, activeDeck?.id, isLiveMode) {
+        if (!isLiveMode) {
+            tts.stop()
+            speechRecognizer.cancel()
+            lastSpokenMsgId = null
+            onStartScenario(activeScenario, activeDeck?.title ?: learnerContext.activeTrackTitle, activeVocab)
+        }
     }
 
     // Automatically speak Sensei's Indonesian coaching + Japanese dialogue, then open mic in Tektok mode
-    LaunchedEffect(kaiwaState.messages.size, kaiwaState.isLoading) {
-        if (kaiwaState.messages.isNotEmpty()) {
+    LaunchedEffect(kaiwaState.messages.size, kaiwaState.isLoading, isLiveMode) {
+        if (!isLiveMode && kaiwaState.messages.isNotEmpty()) {
             listState.animateScrollToItem(kaiwaState.messages.lastIndex)
             val last = kaiwaState.messages.last()
             if (!last.isFromUser && last.id != lastSpokenMsgId && !kaiwaState.isLoading) {
@@ -226,10 +332,10 @@ fun AiKaiwaScreen(
                 }
                 if (segments.isNotEmpty()) {
                     tts.speakSequence(segments) {
-                        if (autoTektokEnabled && hasMicPermission && !showHistorySheet && speechRecognizer.isAvailable) {
+                        if (!isLiveMode && autoTektokEnabled && hasMicPermission && !showHistorySheet && speechRecognizer.isAvailable) {
                             scope.launch {
                                 delay(420L)
-                                if (!tts.isSpeaking && !kaiwaState.isLoading && !showHistorySheet) {
+                                if (!isLiveMode && !tts.isSpeaking && !kaiwaState.isLoading && !showHistorySheet) {
                                     speechRecognizer.startListening(selectedLanguage)
                                 }
                             }
@@ -326,6 +432,79 @@ fun AiKaiwaScreen(
                 )
             }
         }
+
+        // Mode Switcher: Tektok (STT -> teks -> TTS) vs Live (Gemini Live API)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = !isLiveMode,
+                onClick = {
+                    if (isLiveMode) {
+                        liveClient.stopSession(resetMessages = false)
+                        isLiveMode = false
+                    }
+                },
+                label = { Text("Tektok (STT)") },
+                modifier = Modifier.weight(1f),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = ToriiOrange.copy(alpha = 0.16f),
+                    selectedLabelColor = ToriiOrange
+                )
+            )
+            FilterChip(
+                selected = isLiveMode,
+                onClick = {
+                    if (!isLiveMode) {
+                        tts.stop()
+                        speechRecognizer.cancel()
+                        isLiveMode = true
+                    }
+                },
+                label = { Text("Live (Jarvis)") },
+                modifier = Modifier.weight(1f),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = FujiIndigo.copy(alpha = 0.18f),
+                    selectedLabelColor = FujiIndigo
+                )
+            )
+        }
+
+        if (isLiveMode) {
+            AiKaiwaLivePanel(
+                liveState = liveState,
+                settings = liveSettings,
+                selectedChapter = liveChapter,
+                selectedScenario = activeScenario,
+                selectedLevel = liveSelectedLevel,
+                selectedRole = liveSelectedRole,
+                hasMicPermission = hasMicPermission,
+                permissionDeniedOnce = permissionDeniedOnce,
+                sessionSaved = liveSessionSaved,
+                onSelectChapter = { liveChapter = it },
+                onSelectScenario = { preset -> activeScenarioId = preset.id },
+                onSelectLevel = { level -> liveLevelName = level.name },
+                onSelectRole = { role -> liveRoleId = role.id },
+                onOpenSettings = { showLiveSettingsDialog = true },
+                onStartLiveSession = {
+                    if (!hasMicPermission) {
+                        pendingStartLiveAfterPerm = true
+                        requestMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else {
+                        startLiveSessionInternal()
+                    }
+                },
+                onEndLiveSession = {
+                    liveClient.stopSession(resetMessages = false)
+                },
+                onSaveTranscript = { saveLiveTranscriptIfNeeded() },
+                onAddLineToFlashcard = { line -> liveDraftLine = line },
+                modifier = Modifier.weight(1f)
+            )
+        } else {
 
         // 2. Compact Scenario Strip
         LazyRow(
@@ -556,6 +735,7 @@ fun AiKaiwaScreen(
                 onFinalizeAndSave(false)
             }
         )
+        }
     }
 
     if (showHistorySheet) {
@@ -563,7 +743,40 @@ fun AiKaiwaScreen(
             kaiwaLogs = kaiwaLogs,
             senseiMemory = senseiMemory,
             onSpeakJapanese = { jp -> tts.speak(jp) },
+            onSaveWordAsFlashcard = if (onSaveWordAsFlashcard != null) {
+                { front, reading, meaningId, exampleJp ->
+                    val targetDeckId = activeDeck?.id ?: defaultDeckId
+                    onSaveWordAsFlashcard(targetDeckId, DeckCategory.CUSTOM, front, reading, meaningId, exampleJp)
+                }
+            } else {
+                null
+            },
             onDismiss = { showHistorySheet = false }
+        )
+    }
+
+    if (showLiveSettingsDialog) {
+        LiveKaiwaSettingsDialog(
+            initialSettings = liveSettings,
+            onSave = { key, model, voice ->
+                prefs.saveLiveKaiwaSettings(key, model, voice)
+                showLiveSettingsDialog = false
+            },
+            onDismiss = { showLiveSettingsDialog = false }
+        )
+    }
+
+    val draftLine = liveDraftLine
+    if (draftLine != null && onSaveWordAsFlashcard != null) {
+        SaveTranscriptFlashcardDialog(
+            initialFront = draftLine.text,
+            initialExample = draftLine.text,
+            onConfirm = { front, reading, meaning, example ->
+                val targetDeckId = activeDeck?.id ?: defaultDeckId
+                onSaveWordAsFlashcard(targetDeckId, DeckCategory.CUSTOM, front, reading, meaning, example)
+                liveDraftLine = null
+            },
+            onDismiss = { liveDraftLine = null }
         )
     }
 }
@@ -750,16 +963,6 @@ private fun LiveVoiceConsole(
     onStopSenseiSpeech: () -> Unit,
     onSaveAndFinish: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "voice_orb_pulse")
-    val idlePulse by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
     val animatedRmsScale by animateFloatAsState(
         targetValue = if (isListening) 1.06f + (rmsLevel * 0.34f) else 1f,
         animationSpec = tween(110),
@@ -895,6 +1098,16 @@ private fun LiveVoiceConsole(
                     modifier = Modifier.size(92.dp)
                 ) {
                     if (isListening || isSenseiSpeaking) {
+                        val infiniteTransition = rememberInfiniteTransition(label = "voice_orb_pulse")
+                        val idlePulse by infiniteTransition.animateFloat(
+                            initialValue = 1f,
+                            targetValue = 1.14f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(900, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "pulse_scale"
+                        )
                         Box(
                             modifier = Modifier
                                 .size(84.dp)

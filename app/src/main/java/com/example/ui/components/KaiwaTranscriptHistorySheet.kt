@@ -23,18 +23,24 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -71,10 +77,12 @@ fun KaiwaTranscriptHistorySheet(
     kaiwaLogs: List<KaiwaLog>,
     senseiMemory: SenseiMemoryProfile?,
     onSpeakJapanese: (String) -> Unit,
+    onSaveWordAsFlashcard: ((front: String, reading: String, meaningId: String, exampleJp: String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedLog by remember { mutableStateOf<KaiwaLog?>(null) }
+    var cardDraftTurn by remember { mutableStateOf<KaiwaTranscriptTurn?>(null) }
     val dateFormatter = remember { SimpleDateFormat("dd MMM, HH:mm", Locale("id", "ID")) }
 
     ModalBottomSheet(
@@ -357,7 +365,12 @@ fun KaiwaTranscriptHistorySheet(
                         items(decodedTurns) { turn ->
                             TranscriptTurnRow(
                                 turn = turn,
-                                onSpeakJapanese = onSpeakJapanese
+                                onSpeakJapanese = onSpeakJapanese,
+                                onAddToFlashcard = if (onSaveWordAsFlashcard != null && turn.japanese.isNotBlank()) {
+                                    { cardDraftTurn = turn }
+                                } else {
+                                    null
+                                }
                             )
                         }
                     }
@@ -365,6 +378,97 @@ fun KaiwaTranscriptHistorySheet(
             }
         }
     }
+
+    val draft = cardDraftTurn
+    if (draft != null && onSaveWordAsFlashcard != null) {
+        SaveTranscriptFlashcardDialog(
+            initialFront = draft.japanese,
+            initialReading = draft.furigana,
+            initialMeaning = draft.indonesian,
+            initialExample = draft.japanese,
+            onConfirm = { front, reading, meaning, example ->
+                onSaveWordAsFlashcard(front, reading, meaning, example)
+                cardDraftTurn = null
+            },
+            onDismiss = { cardDraftTurn = null }
+        )
+    }
+}
+
+@Composable
+fun SaveTranscriptFlashcardDialog(
+    initialFront: String,
+    initialReading: String = "",
+    initialMeaning: String = "",
+    initialExample: String = "",
+    onConfirm: (front: String, reading: String, meaningId: String, exampleJp: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var front by remember(initialFront) { mutableStateOf(initialFront.trim()) }
+    var reading by remember(initialReading) { mutableStateOf(initialReading.trim()) }
+    var meaning by remember(initialMeaning) { mutableStateOf(initialMeaning.trim()) }
+    var example by remember(initialExample) { mutableStateOf(initialExample.trim()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Jadikan Flashcard",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold)
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Ubah menjadi kata/frasa sulit yang ingin kamu hafal:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = front,
+                    onValueChange = { front = it },
+                    label = { Text("Kata / Frasa Jepang") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = reading,
+                    onValueChange = { reading = it },
+                    label = { Text("Cara baca (opsional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = meaning,
+                    onValueChange = { meaning = it },
+                    label = { Text("Arti Bahasa Indonesia *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = example,
+                    onValueChange = { example = it },
+                    label = { Text("Contoh kalimat (opsional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(front.trim(), reading.trim(), meaning.trim(), example.trim()) },
+                enabled = front.isNotBlank() && meaning.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = ToriiOrange)
+            ) {
+                Text("Simpan Kartu")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -458,7 +562,8 @@ private fun SenseiMemoryOverviewCard(memory: SenseiMemoryProfile) {
 @Composable
 private fun TranscriptTurnRow(
     turn: KaiwaTranscriptTurn,
-    onSpeakJapanese: (String) -> Unit
+    onSpeakJapanese: (String) -> Unit,
+    onAddToFlashcard: (() -> Unit)? = null
 ) {
     val isUser = turn.speaker == "user"
     Surface(
@@ -488,17 +593,35 @@ private fun TranscriptTurnRow(
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = if (isUser) SoraBlue else FujiIndigo
                 )
-                if (turn.japanese.isNotBlank() && turn.spokenLanguage != "id") {
-                    IconButton(
-                        onClick = { onSpeakJapanese(turn.japanese) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Putar audio transkrip",
-                            tint = ToriiOrange,
-                            modifier = Modifier.size(18.dp)
-                        )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (onAddToFlashcard != null) {
+                        IconButton(
+                            onClick = onAddToFlashcard,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.BookmarkAdd,
+                                contentDescription = "Simpan sebagai flashcard",
+                                tint = MatchaGreenDark,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (turn.japanese.isNotBlank() && turn.spokenLanguage != "id") {
+                        IconButton(
+                            onClick = { onSpeakJapanese(turn.japanese) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Putar audio transkrip",
+                                tint = ToriiOrange,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
