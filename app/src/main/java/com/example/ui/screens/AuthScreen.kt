@@ -240,6 +240,7 @@ fun AuthScreen(
                                 scope = scope,
                                 onAuthCancelled = {
                                     isLoading = false
+                                    errorMessage = "Login Google dibatalkan atau gagal. Coba lagi, atau lanjut sebagai tamu."
                                 }
                             )
                         },
