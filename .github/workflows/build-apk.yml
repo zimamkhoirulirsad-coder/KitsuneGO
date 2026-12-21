@@ -64,6 +64,22 @@ jobs:
             echo "outdir=app/build/outputs/apk/debug" >> "$GITHUB_OUTPUT"
           fi
 
+      # google-services.json is not in the repo, so R.string.default_web_client_id
+      # (normally generated from it) is missing and Kotlin compilation fails.
+      # Provide an empty placeholder only when the real file is absent; Google
+      # Sign-In then fails gracefully in-app until the real file is added.
+      - name: Placeholder for missing google-services.json
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            mkdir -p app/src/main/res/values
+            cat > app/src/main/res/values/ci_placeholder.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="default_web_client_id" translatable="false"></string>
+          </resources>
+          XML
+          fi
+
       - name: Build APK
         env:
           VERSION_CODE: ${{ github.run_number }}
