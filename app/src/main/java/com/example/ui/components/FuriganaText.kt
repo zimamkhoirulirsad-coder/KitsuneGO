@@ -248,19 +248,18 @@ fun FuriganaText(
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.Center,
-        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
-        itemVerticalAlignment = Alignment.Bottom
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         segments.forEach { segment ->
             val hasReading = !segment.reading.isNullOrBlank()
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Bottom,
-                modifier = if (hasReading) {
-                    Modifier.padding(horizontal = 1.dp)
-                } else {
-                    Modifier
-                }
+                modifier = Modifier
+                    .align(Alignment.Bottom)
+                    .then(
+                        if (hasReading) Modifier.padding(horizontal = 1.dp) else Modifier
+                    )
             ) {
                 if (hasReading) {
                     Text(
