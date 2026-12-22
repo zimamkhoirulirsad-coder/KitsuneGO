@@ -1449,6 +1449,18 @@ class AnkiViewModel(
         }
     }
 
+    fun updateFrontReadingPreferences(showFurigana: Boolean, showRomaji: Boolean) {
+        val dailyCardGoal = (currentDashboard()?.dailyCardGoal ?: ankiStorage.dailyCardGoal.value).coerceIn(5, 200)
+        viewModelScope.launch {
+            repository.updatePreferences(
+                showFurigana = showFurigana,
+                showRomaji = showRomaji,
+                dailyGoalXp = (dailyCardGoal * 5).coerceIn(10, 500),
+                dailyCardGoal = dailyCardGoal
+            )
+        }
+    }
+
     fun recordKaiwaSession(
         scenarioId: String,
         scenarioTitle: String,

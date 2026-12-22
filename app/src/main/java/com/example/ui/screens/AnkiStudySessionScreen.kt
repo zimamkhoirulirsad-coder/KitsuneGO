@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -91,6 +92,7 @@ import com.example.ui.components.AnkiTopQueueCounters
 import com.example.ui.components.AnkiTypeAnswerBox
 import com.example.ui.components.AnkiTypeAnswerDiff
 import com.example.ui.components.AnkiWhiteboardCanvas
+import com.example.ui.components.FuriganaText
 import com.example.ui.components.Tactile3DButton
 import com.example.ui.components.ankiFlagColor
 import com.example.ui.components.ankiFlagName
@@ -119,6 +121,7 @@ fun AnkiStudySessionScreen(
     onGrade: (AnkiGrade) -> Unit,
     onUndo: () -> Unit,
     onToggleReverseMode: () -> Unit,
+    onUpdateFrontReadingPreferences: (showFurigana: Boolean, showRomaji: Boolean) -> Unit = { _, _ -> },
     onCycleFlag: (String) -> Unit = {},
     onBuryCard: () -> Unit = {},
     onResetCard: () -> Unit = {},
@@ -131,8 +134,11 @@ fun AnkiStudySessionScreen(
     val haptic = LocalHapticFeedback.current
     val tts = rememberJapaneseTtsPlayer()
 
-    var showFrontHint by remember(defaultShowFurigana, defaultShowRomaji) {
-        mutableStateOf(defaultShowFurigana || defaultShowRomaji)
+    var showFrontFurigana by remember(defaultShowFurigana) {
+        mutableStateOf(defaultShowFurigana)
+    }
+    var showFrontRomaji by remember(defaultShowRomaji) {
+        mutableStateOf(defaultShowRomaji)
     }
     var autoPlayAudio by remember { mutableStateOf(true) }
     var typeAnswerMode by remember { mutableStateOf(false) }
@@ -362,17 +368,48 @@ fun AnkiStudySessionScreen(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text(if (showFrontHint) "Sembunyikan Bacaan Depan" else "Tampilkan Bacaan Depan") },
+                            text = { Text("Furigana") },
                             leadingIcon = {
                                 Icon(
-                                    if (showFrontHint) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = null
+                                    if (showFrontFurigana) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = if (showFrontFurigana) ToriiOrange else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = {
+                                Checkbox(
+                                    checked = showFrontFurigana,
+                                    onCheckedChange = null
                                 )
                             },
                             onClick = {
-                                showFrontHint = !showFrontHint
-                                showOverflowMenu = false
-                            }
+                                val next = !showFrontFurigana
+                                showFrontFurigana = next
+                                onUpdateFrontReadingPreferences(next, showFrontRomaji)
+                            },
+                            modifier = Modifier.testTag("anki_toggle_furigana")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Romaji") },
+                            leadingIcon = {
+                                Icon(
+                                    if (showFrontRomaji) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = if (showFrontRomaji) SoraBlue else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = {
+                                Checkbox(
+                                    checked = showFrontRomaji,
+                                    onCheckedChange = null
+                                )
+                            },
+                            onClick = {
+                                val next = !showFrontRomaji
+                                showFrontRomaji = next
+                                onUpdateFrontReadingPreferences(showFrontFurigana, next)
+                            },
+                            modifier = Modifier.testTag("anki_toggle_romaji")
                         )
                         DropdownMenuItem(
                             text = { Text(if (autoPlayAudio) "Audio Otomatis: Aktif" else "Audio Otomatis: Mati") },
@@ -473,13 +510,20 @@ fun AnkiStudySessionScreen(
                         transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(90)) },
                         label = "anki_card_transition"
                     ) { _ ->
+                        val frontReading = resolveFrontReadingState(
+                            card = card,
+                            showFrontFurigana = showFrontFurigana,
+                            showFrontRomaji = showFrontRomaji,
+                            peekedReading = peekedReading,
+                            reverseMode = session.reverseMode
+                        )
                         AnkiRevealCard(
                             card = card,
                             isRevealed = session.isRevealed,
                             reverseMode = session.reverseMode,
-                            showFrontHint = showFrontHint || peekedReading,
-                            canPeekReading = !showFrontHint && !peekedReading && !session.reverseMode &&
-                                (card.reading.isNotBlank() && card.reading != card.front || card.romaji.isNotBlank()),
+                            showFrontFurigana = frontReading.showFurigana,
+                            showFrontRomaji = frontReading.showRomaji,
+                            canPeekReading = frontReading.canPeekReading,
                             typeAnswerMode = typeAnswerMode,
                             typedAnswer = typedAnswer,
                             onTypedAnswerChange = { typedAnswer = it },
@@ -712,12 +756,39 @@ private fun AnkiBottomActionControls(
  * Authentic AnkiDroid card layout: keeps the Question visible at the top and reveals
  * the Answer cleanly below a horizontal `<hr id=answer>` divider — no disorienting 3D flip.
  */
+internal data class FrontReadingState(
+    val showFurigana: Boolean,
+    val showRomaji: Boolean,
+    val canPeekReading: Boolean
+)
+
+internal fun resolveFrontReadingState(
+    card: FlashcardItem,
+    showFrontFurigana: Boolean,
+    showFrontRomaji: Boolean,
+    peekedReading: Boolean,
+    reverseMode: Boolean
+): FrontReadingState {
+    val hasCardFurigana = card.reading.isNotBlank() &&
+        card.reading != card.front &&
+        card.category != DeckCategory.KANJI
+    val hasCardRomaji = card.romaji.isNotBlank() &&
+        card.category != DeckCategory.KANA
+    return FrontReadingState(
+        showFurigana = (showFrontFurigana || peekedReading) && hasCardFurigana,
+        showRomaji = (showFrontRomaji || peekedReading) && hasCardRomaji,
+        canPeekReading = !peekedReading && !reverseMode &&
+            ((!showFrontFurigana && hasCardFurigana) || (!showFrontRomaji && hasCardRomaji))
+    )
+}
+
 @Composable
 private fun AnkiRevealCard(
     card: FlashcardItem,
     isRevealed: Boolean,
     reverseMode: Boolean,
-    showFrontHint: Boolean,
+    showFrontFurigana: Boolean,
+    showFrontRomaji: Boolean,
     canPeekReading: Boolean,
     typeAnswerMode: Boolean,
     typedAnswer: String,
@@ -818,33 +889,27 @@ private fun AnkiRevealCard(
             Spacer(Modifier.height(if (isRevealed) 2.dp else 18.dp))
 
             if (!reverseMode) {
-                if (showFrontHint && card.reading.isNotBlank() && card.reading != card.front && card.category != DeckCategory.KANJI) {
-                    Text(
-                        text = card.reading,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = ToriiOrange,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
                 val frontFontSize = when {
                     card.front.length <= 2 -> if (isRevealed || isCompactHeight) 56.sp else 80.sp
                     card.front.length <= 5 -> if (isRevealed || isCompactHeight) 34.sp else 44.sp
                     card.front.length <= 10 -> if (isRevealed || isCompactHeight) 24.sp else 30.sp
                     else -> if (isRevealed || isCompactHeight) 19.sp else 23.sp
                 }
-                Text(
+                FuriganaText(
                     text = card.front,
-                    style = MaterialTheme.typography.displayLarge.copy(
+                    reading = card.reading,
+                    showFurigana = showFrontFurigana,
+                    textStyle = MaterialTheme.typography.displayLarge.copy(
                         fontSize = frontFontSize,
                         lineHeight = frontFontSize * 1.16f,
                         fontWeight = FontWeight.ExtraBold
                     ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center
+                    textColor = MaterialTheme.colorScheme.onSurface,
+                    furiganaColor = ToriiOrange,
+                    modifier = Modifier.fillMaxWidth()
                 )
 
-                if (showFrontHint && card.romaji.isNotBlank() && card.category != DeckCategory.KANA) {
+                if (showFrontRomaji) {
                     Text(
                         text = card.romaji,
                         style = MaterialTheme.typography.titleSmall,

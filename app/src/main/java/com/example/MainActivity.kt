@@ -524,6 +524,7 @@ private fun KitsuneAnkiShell(
                     onGrade = viewModel::gradeCurrentCard,
                     onUndo = viewModel::undoLastGrade,
                     onToggleReverseMode = viewModel::toggleSessionReverseMode,
+                    onUpdateFrontReadingPreferences = viewModel::updateFrontReadingPreferences,
                     onCycleFlag = viewModel::cycleCardFlag,
                     onBuryCard = viewModel::buryCurrentCard,
                     onResetCard = viewModel::resetCurrentCardProgress,
