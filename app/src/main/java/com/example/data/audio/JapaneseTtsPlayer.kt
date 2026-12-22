@@ -18,14 +18,20 @@ import androidx.compose.ui.platform.LocalContext
 import java.util.Locale
 import java.util.UUID
 
+enum class VoiceGender {
+    FEMALE,
+    UNKNOWN,
+    MALE
+}
+
 enum class SpeechContext(
     val defaultRateMultiplier: Float,
     val defaultPitch: Float,
     val defaultPauseAfterMs: Long
 ) {
-    INDONESIAN_COACHING(defaultRateMultiplier = 1.02f, defaultPitch = 1.00f, defaultPauseAfterMs = 260L),
-    JAPANESE_DIALOGUE(defaultRateMultiplier = 0.94f, defaultPitch = 1.04f, defaultPauseAfterMs = 220L),
-    JAPANESE_EXAMPLE(defaultRateMultiplier = 0.88f, defaultPitch = 1.01f, defaultPauseAfterMs = 280L)
+    INDONESIAN_COACHING(defaultRateMultiplier = 1.02f, defaultPitch = 1.0f, defaultPauseAfterMs = 260L),
+    JAPANESE_DIALOGUE(defaultRateMultiplier = 0.94f, defaultPitch = 1.0f, defaultPauseAfterMs = 220L),
+    JAPANESE_EXAMPLE(defaultRateMultiplier = 0.88f, defaultPitch = 1.0f, defaultPauseAfterMs = 280L)
 }
 
 data class SpeechSegment(
@@ -147,14 +153,18 @@ class JapaneseTtsPlayer(context: Context) {
         if (voices.isEmpty()) return null
         val targetLang = targetLocale.language.lowercase(Locale.ROOT)
         val targetCountry = targetLocale.country.uppercase(Locale.ROOT)
-        return voices
-            .filter { voice ->
-                val vLang = voice.locale?.language?.lowercase(Locale.ROOT)
-                vLang == targetLang &&
-                    voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
-            }
+        val installed = voices.filter { voice ->
+            val vLang = voice.locale?.language?.lowercase(Locale.ROOT)
+            vLang == targetLang &&
+                voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+        }
+        if (installed.isEmpty()) return null
+        val nonMale = installed.filter { classifyVoiceGender(it.name) != VoiceGender.MALE }
+        val candidates = if (nonMale.isNotEmpty()) nonMale else installed
+        return candidates
             .sortedWith(
-                compareByDescending<Voice> { it.locale?.country?.uppercase(Locale.ROOT) == targetCountry }
+                compareByDescending<Voice> { classifyVoiceGender(it.name) == VoiceGender.FEMALE }
+                    .thenByDescending { it.locale?.country?.uppercase(Locale.ROOT) == targetCountry }
                     .thenByDescending { !it.isNetworkConnectionRequired }
                     .thenByDescending { it.quality }
                     .thenBy { it.latency }
@@ -221,7 +231,7 @@ class JapaneseTtsPlayer(context: Context) {
         val effectiveRate = (speechRate * segment.rateMultiplier * segment.context.defaultRateMultiplier)
             .coerceIn(0.6f, 1.4f)
         val effectivePitch = (segment.pitchOverride ?: segment.context.defaultPitch)
-            .coerceIn(0.7f, 1.35f)
+            .coerceIn(0.9f, 1.1f)
         engine.setSpeechRate(effectiveRate)
         engine.setPitch(effectivePitch)
 
@@ -315,6 +325,35 @@ class JapaneseTtsPlayer(context: Context) {
 
     companion object {
         val LOCALE_INDONESIAN: Locale = Locale("id", "ID")
+
+        private val TOKEN_SPLIT_REGEX = Regex("[^a-z0-9]+")
+        private val FEMALE_NAME_MARKERS = setOf(
+            "woman", "girl", "nanami", "haruka", "ayumi", "kyoko", "keiko",
+            "mizuki", "akari", "sakura", "yui", "hanako", "gadis", "putri",
+            "dewi", "sari", "siti"
+        )
+        private val MALE_NAME_MARKERS = setOf("male", "man", "boy", "otoko", "pria")
+
+        fun classifyVoiceGender(voiceName: String): VoiceGender {
+            val lower = voiceName.lowercase(Locale.ROOT)
+            if (lower.contains("#female") || lower.contains("female")) {
+                return VoiceGender.FEMALE
+            }
+            if (lower.contains("-x-jab") || lower.contains("-x-htm")) {
+                return VoiceGender.FEMALE
+            }
+            if (lower.contains("-x-jac") || lower.contains("-x-jad") || lower.contains("#male")) {
+                return VoiceGender.MALE
+            }
+            val tokens = lower.split(TOKEN_SPLIT_REGEX).filter { it.isNotEmpty() }.toSet()
+            if (tokens.any { it in FEMALE_NAME_MARKERS }) {
+                return VoiceGender.FEMALE
+            }
+            if (tokens.any { it in MALE_NAME_MARKERS }) {
+                return VoiceGender.MALE
+            }
+            return VoiceGender.UNKNOWN
+        }
 
         fun cleanJapaneseForSpeech(raw: String): String {
             return raw
